@@ -90,6 +90,7 @@ class MatchFilters(BaseModel):
     """Фильтры подбора в ответе (все поля обязательны)."""
 
     region_code: str | None
+    region_codes: list[str]
     min_salary: int | None
     only_with_salary: bool
     employment_type: str | None
@@ -105,6 +106,7 @@ class VacancyCard(BaseModel):
     salary_from: int | None
     salary_to: int | None
     employer_name: str
+    region_name: str
     published_at: str
     match_percent: int
 
@@ -219,6 +221,7 @@ class MatchFiltersRequest(BaseModel):
     """Фильтры подбора во входе (все поля необязательны)."""
 
     region_code: str | None = None
+    region_codes: list[str] = Field(default_factory=list)
     min_salary: Annotated[StrictInt, Field(ge=0, le=MAX_SALARY)] | None = None
     only_with_salary: StrictBool = False
     employment_type: str | None = None
@@ -275,8 +278,10 @@ def resume_out(resume: dm.Resume, timezone: str) -> Resume:
 
 def filters_out(filters: dm.MatchFilters) -> MatchFilters:
     """Доменные фильтры → схема ответа."""
+    codes = filters.selected_regions
     return MatchFilters(
-        region_code=filters.region_code,
+        region_code=codes[0] if len(codes) == 1 else None,
+        region_codes=list(codes),
         min_salary=filters.min_salary,
         only_with_salary=filters.only_with_salary,
         employment_type=filters.employment_type,
@@ -293,6 +298,7 @@ def card_out(vacancy: dm.Vacancy, percent: int) -> VacancyCard:
         salary_from=vacancy.salary_from,
         salary_to=vacancy.salary_to,
         employer_name=vacancy.employer_name,
+        region_name=vacancy.region_name,
         published_at=date_str(vacancy.published_at),
         match_percent=percent,
     )

@@ -11,20 +11,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 from pathlib import Path
 
-DEFAULT_PAIRS = Path(__file__).resolve().parents[2] / "data/demo/calibration_pairs.json"
-DEFAULT_MODEL = Path(__file__).resolve().parents[2] / "models/mmarco-mMiniLMv2-L12-H384-v1"
+from app.ml.cross_encoder import OnnxPairScorer
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_PAIRS = ROOT / "data/demo/calibration_pairs.json"
+DEFAULT_MODEL = ROOT / "models/mmarco-mMiniLMv2-L12-H384-v1"
 LABELS = ("not_covered", "partially_covered", "covered")
-
-
-def sigmoid(value: float) -> float:
-    """One stable sigmoid over a raw logit."""
-    if value >= 0:
-        return 1.0 / (1.0 + math.exp(-value))
-    exponent = math.exp(value)
-    return exponent / (1.0 + exponent)
 
 
 def main() -> None:
@@ -32,21 +26,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pairs", type=Path, default=DEFAULT_PAIRS)
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
+    parser.add_argument("--manifest", type=Path, default=ROOT / "models/manifest.json")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
-    from sentence_transformers import CrossEncoder
-    from torch import nn
-
     data = json.loads(args.pairs.read_text())
-    model = CrossEncoder(str(args.model), local_files_only=True, device="cpu", activation_fn=nn.Identity())
-    logits = model.predict(
-        [[item["requirement"], item["fragment"]] for item in data["pairs"]],
-        batch_size=16,
-        activation_fn=nn.Identity(),
-        show_progress_bar=False,
-    )
-    scores = [sigmoid(float(value)) for value in logits]
+    model = OnnxPairScorer(str(args.model), str(args.manifest), batch_size=16, threads=2)
+    scores = model.score([(item["requirement"], item["fragment"]) for item in data["pairs"]])
     rows = [{**item, "score": score} for item, score in zip(data["pairs"], scores, strict=True)]
 
     def status(score: float, partial: float, covered: float) -> str:

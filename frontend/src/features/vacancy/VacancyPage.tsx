@@ -14,6 +14,16 @@ import { MatchAside } from './MatchAside';
 import { RequirementsTable } from './RequirementsTable';
 import { useVacancy } from './api';
 
+const descriptionLabels = [
+  'Типовая должность',
+  'Обязанности',
+  'Требования',
+  'Навыки',
+  'Требуемый опыт',
+  'Образование',
+  'Контакты',
+];
+
 /** Страница вакансии (`/vacancies/:id`): сведения, требования и их покрытие, избранное. */
 export function VacancyPage() {
   const { id = '' } = useParams();
@@ -33,12 +43,12 @@ export function VacancyPage() {
     return (
       <>
         {back}
-        <LoadingRegion className="flex items-start gap-6">
+        <LoadingRegion className="flex flex-col gap-6 lg:flex-row lg:items-start">
           <div className="flex-1 space-y-6">
             <Skeleton className="h-40 w-full" />
             <Skeleton className="h-64 w-full" />
           </div>
-          <Skeleton className="h-56 w-80" />
+          <Skeleton className="h-56 w-full lg:w-80" />
         </LoadingRegion>
       </>
     );
@@ -65,10 +75,21 @@ export function VacancyPage() {
   }
 
   const v = query.data;
+  const fields = new Map(v.source_fields.map(({ label, value }) => [label, value.trim()]));
+  const contactLines = (fields.get('Контакты') ?? '').split('\n').filter(Boolean);
+  const email = fields.get('Электронная почта работодателя');
+  if (email && !contactLines.some((line) => line === email || line.endsWith(`: ${email}`))) {
+    contactLines.push(email);
+  }
+  fields.set('Контакты', [fields.get('Контактное лицо'), ...contactLines].filter(Boolean).join('\n'));
+  const description = descriptionLabels
+    .map((label) => ({ label, value: fields.get(label) }))
+    .filter(({ label, value }) => label !== 'Навыки' || value);
+
   return (
     <>
       {back}
-      <div className="flex items-start gap-6">
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
         <div className="flex min-w-0 flex-1 flex-col gap-6">
           <Card as="div">
             <PageTitle title={v.title} className="text-2xl font-semibold" userContent />
@@ -107,16 +128,12 @@ export function VacancyPage() {
             <RequirementsTable requirements={v.requirements} />
           )}
 
-          <Card title="Сведения о вакансии">
-            <dl className="grid grid-cols-[12.5rem_1fr] gap-x-6 gap-y-4">
-              {v.source_fields.map((f, i) => (
-                <div key={`${f.label}-${i}`} className="contents">
-                  <dt data-user-content className="text-text-muted">
-                    {f.label}
-                  </dt>
-                  <dd data-user-content className="whitespace-pre-line">
-                    {f.value}
-                  </dd>
+          <Card title="Описание вакансии">
+            <dl className="divide-y divide-border">
+              {description.map(({ label, value }) => (
+                <div key={label} className="grid gap-1 py-3 first:pt-0 last:pb-0 sm:grid-cols-[minmax(9rem,1fr)_minmax(0,3fr)] sm:gap-5">
+                  <dt className="text-sm font-medium text-text-muted">{label}</dt>
+                  <dd data-user-content className="whitespace-pre-line wrap-anywhere">{value || 'Не указано'}</dd>
                 </div>
               ))}
             </dl>

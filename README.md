@@ -18,45 +18,305 @@
 | `ml/`, `collector/`, `monitoring/`, `deploy/` | настройки подсистем, Compose-overlays, backup/restore |
 | `docs/` | ТЗ, руководство запуска, отчёт реализации, ограничения моделей |
 
-## Быстрый старт (локально, управляемая БД)
+## Сценарии запуска
 
-Нужны Docker Engine с Compose v2 и ~8 ГБ RAM. Модели и эталон должны быть доставлены
-(см. `models/README.md`).
+### Общая подготовка
 
-```bash
-python3 backend/scripts/configure.py     # создаёт отсутствующие .env из *.example, не перезаписывает существующие
-# Укажите SMTP_* и, при необходимости, ADMIN_* в backend/.env.
-docker compose config --quiet
-docker compose up -d --build
-docker compose ps
-curl -fsS http://127.0.0.1:8080/api/v1/status
-```
+1. Откройте терминал в корне репозитория. Для запуска нужны Docker Engine с Compose v2,
+   Python 3 для подготовки файлов и около 8 ГБ оперативной памяти.
 
-Клиент: `http://127.0.0.1:8080`. Backend и PostgreSQL наружу не публикуются.
-`/api/v1/status` показывает фазу подготовки, прогресс и ошибку; `/api/v1/health` — liveness.
-Первичная загрузка демонстрационного JSON, подготовка моделей, миграции и эталон выполняются
-автоматически. Повторный `docker compose up` не переимпортирует готовый корпус.
+   ```bash
+   docker compose version
+   python3 backend/scripts/configure.py
+   ```
 
-### Три сценария
+   Скрипт создаёт отсутствующие файлы из `*.example`, генерирует пароль при создании
+   `deploy/db.env` и сохраняет уже заполненные файлы.
+2. Подготовьте веса трёх моделей и эталон вакансий по [инструкции по доставке артефактов](models/README.md).
+   Команды ниже используют штатные каталоги `MODELS_DIR=./models` и `DATA_DIR=./data`
+   из корневого `.env`. Файлы должны быть доступны для чтения пользователю контейнера.
 
-Сценарий выбирается файлами в корневом `.env` (переменная `COMPOSE_FILE`):
+   ```bash
+   python3 backend/scripts/download_models.py --verify
+   ls -lh data/reference/{manifest.json,vacancies.jsonl.gz,selection.jsonl,features.jsonl.gz}
+   ```
 
-```dotenv
-# 1. Локально, управляемая контейнерная БД
-COMPOSE_FILE=docker-compose.yml:deploy/compose.db.yml:deploy/compose.local.yml
+3. Откройте `nano backend/.env` и заполните реквизиты SMTP у своего почтового провайдера.
+   Пример для SSL на порту 465. Для STARTTLS задайте `SMTP_SECURITY=starttls` и порт провайдера.
+   Backend проверяет наличие `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` и `SMTP_FROM` при запуске.
 
-# 2. Локально, существующий PostgreSQL по TCP
-COMPOSE_FILE=docker-compose.yml:deploy/compose.local.yml
-# deploy/db.env: DB_MODE=external, POSTGRES_HOST=host.docker.internal (Linux: host-gateway),
-# POSTGRES_PORT, POSTGRES_DB/USER/PASSWORD
+   ```dotenv
+   EMAIL_BACKEND=smtp
+   SMTP_HOST=smtp.example.org
+   SMTP_PORT=465
+   SMTP_SECURITY=ssl
+   SMTP_USER=mailer@example.org
+   SMTP_PASSWORD=
+   SMTP_FROM=mailer@example.org
+   ```
 
-# 3. Сервер: управляемая БД, HTTPS и backup
-COMPOSE_FILE=docker-compose.yml:deploy/compose.db.yml:deploy/compose.server.yml
-# DOMAIN и ACME_EMAIL в корневом .env, APP_ENV=production в backend/.env
-```
+   Укажите пароль или пароль приложения, который выдал почтовый провайдер, в `SMTP_PASSWORD`.
+   Для входа в панель администратора задайте в том же файле `ADMIN_EMAIL` и `ADMIN_PASSWORD`.
+   В локальных сценариях их можно оставить пустыми. В серверном сценарии оба поля обязательны.
+4. Выберите один из сценариев ниже. Редактируйте указанные строки в существующих файлах
+   и оставляйте остальные значения из шаблонов. При переключении сценария на одной машине
+   выполните `docker compose down` со старыми настройками перед редактированием файлов.
+   Эта команда сохраняет именованные тома.
 
-Несовместимые сочетания отвергаются валидатором `backend/app/config.py`. Внешняя БД при
-`DB_MODE=external` не подменяется пустой локальной при ошибке пароля или адреса.
+Во всех сценариях готовность проверяется по `/api/v1/status`. Дождитесь
+`"matching_ready": true`. Пока идёт первичная подготовка, ответ показывает фазу и прогресс.
+Если запуск прервался, посмотрите поле `error` и журнал backend.
+
+### 1. Локально с новой БД в контейнере
+
+1. Откройте `nano .env` и задайте параметры локального запуска.
+
+   ```dotenv
+   COMPOSE_PROJECT_NAME=cvfit
+   COMPOSE_FILE=docker-compose.yml:deploy/compose.db.yml:deploy/compose.local.yml
+   APP_ENV=dev
+   PUBLIC_BASE_URL=http://127.0.0.1:8080
+   FRONTEND_PORT=8080
+   ```
+
+2. Откройте `nano deploy/db.env` и проверьте настройки базы. В `POSTGRES_PASSWORD` оставьте
+   пароль, сгенерированный скриптом. Если том уже инициализирован, используйте реквизиты
+   этого тома. При повторном запуске PostgreSQL берёт их из сохранённой базы.
+
+   ```dotenv
+   DB_MODE=managed
+   POSTGRES_HOST=db
+   POSTGRES_PORT=5432
+   POSTGRES_DB=vacancies
+   POSTGRES_USER=vacancies
+   DB_AUTO_MIGRATE=true
+   ```
+
+3. В `backend/.env` задайте `COOKIE_SECURE=false` для локального HTTP. В `collector/.env`
+   задайте настройки импорта демонстрационных вакансий.
+
+   ```dotenv
+   COLLECTOR_SOURCE=json
+   COLLECTOR_ENABLED=true
+   INITIAL_VACANCIES_PATH=/data/demo/initial.json
+   INCREMENTAL_VACANCIES_DIR=/data/input/incremental
+   ```
+
+4. Запустите сервисы из корня репозитория. Клиент будет доступен по адресу
+   `http://127.0.0.1:8080`.
+
+   ```bash
+   docker compose config --quiet
+   docker compose up -d --build
+   docker compose ps
+   curl -fsS http://127.0.0.1:8080/api/v1/status
+   docker compose logs --tail=100 backend
+   ```
+
+   После успешного первого запуска с пустым томом и без файлов для дополнительного
+   импорта в таблице `vacancy` будет 30 вакансий. Проверить число можно после готовности подбора.
+
+   ```bash
+   docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 \
+     -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM public.vacancy;"'
+   ```
+
+### 2. Локально с существующей БД по TCP
+
+1. Откройте `nano .env` и выберите Compose-файлы для внешней БД.
+
+   ```dotenv
+   COMPOSE_PROJECT_NAME=cvfit-external
+   COMPOSE_FILE=docker-compose.yml:deploy/compose.local.yml
+   APP_ENV=dev
+   PUBLIC_BASE_URL=http://127.0.0.1:8080
+   FRONTEND_PORT=8080
+   ```
+
+2. Откройте `nano deploy/db.env` и укажите фактические реквизиты существующей БД.
+   `host.docker.internal` используется для PostgreSQL на машине с Docker. Для отдельного
+   сервера укажите его DNS-имя или IP-адрес в `POSTGRES_HOST`. Пример предполагает,
+   что база называется `vacancies`, а роль приложения — `vacancies_app`.
+
+   ```dotenv
+   DB_MODE=external
+   POSTGRES_HOST=host.docker.internal
+   POSTGRES_PORT=5432
+   POSTGRES_DB=vacancies
+   POSTGRES_USER=vacancies_app
+   POSTGRES_PASSWORD=
+   DB_AUTO_MIGRATE=true
+   ```
+
+   Укажите пароль роли в `POSTGRES_PASSWORD`. Для работы приложения нужны права на чтение
+   и запись его таблиц. При `DB_AUTO_MIGRATE=true` роль должна также иметь права на создание
+   и изменение объектов схемы приложения, а в целевой базе должно быть доступно расширение
+   `vector` (pgvector). Сделайте резервную копию существующей БД перед первым запуском.
+   Например, на хосте PostgreSQL, если администратор БД входит через локальный сокет.
+
+   ```bash
+   umask 077
+   sudo -u postgres pg_dump -Fc -d vacancies > "vacancies-before-cvfit-$(date +%Y%m%d-%H%M%S).dump"
+   ```
+
+   Если pgvector установлен на сервере, но расширение ещё не создано в целевой БД,
+   добавьте его от имени администратора БД.
+
+   ```bash
+   sudo -u postgres psql -X -d vacancies -v ON_ERROR_STOP=1 \
+     -c 'CREATE EXTENSION IF NOT EXISTS vector;'
+   ```
+
+3. В `backend/.env` задайте `COOKIE_SECURE=false` и проверьте следующие параметры
+   в `collector/.env`. Backend использует вакансии существующей БД, если в ней
+   подтверждён успешный импорт. В пустую БД он загрузит демонстрационный файл.
+
+   ```dotenv
+   COLLECTOR_SOURCE=json
+   COLLECTOR_ENABLED=true
+   INITIAL_VACANCIES_PATH=/data/demo/initial.json
+   INCREMENTAL_VACANCIES_DIR=/data/input/incremental
+   ```
+4. Соберите backend и проверьте, по какому адресу контейнер видит хост PostgreSQL.
+
+   ```bash
+   docker compose config --quiet
+   docker compose build backend
+   docker compose run --rm --no-deps -T backend python -c \
+     'import os, socket; print(socket.gethostbyname(os.environ["POSTGRES_HOST"]))'
+   ```
+
+   Если PostgreSQL запущен на хосте Linux и слушает только `localhost`, добавьте в
+   `listen_addresses` адрес, который напечатала команда. Для правила доступа узнайте
+   IPv4-подсеть сети Compose. На Debian/Ubuntu пути к конфигурации можно получить так.
+
+   ```bash
+   docker network inspect cvfit-external_default --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}'
+   pg_lsclusters
+   sudo -u postgres psql -X -d postgres \
+     -c 'SHOW config_file;' -c 'SHOW hba_file;' -c 'SHOW listen_addresses;'
+   ```
+
+   Откройте показанные файлы через `sudoedit`. Например, если адрес хоста `172.17.0.1`,
+   а подсеть Compose `172.18.0.0/16`, установите в `postgresql.conf`
+   `listen_addresses = 'localhost,172.17.0.1'` и добавьте в `pg_hba.conf` правило
+   `host vacancies vacancies_app 172.18.0.0/16 scram-sha-256` перед общими правилами,
+   которые уже перехватывают это подключение. Подставьте свои адреса, базу и роль.
+   Если используется файрвол, разрешите TCP-доступ к порту PostgreSQL для этой подсети.
+   После изменения `listen_addresses` перезапустите свой кластер.
+
+   ```bash
+   sudo systemctl restart postgresql@16-main
+   ```
+
+   Здесь `16-main` — пример для кластера версии 16 с именем `main` из вывода
+   `pg_lsclusters`. Для удалённого PostgreSQL разрешите подключение со стороны Docker-хоста
+   в настройках PostgreSQL и сетевого доступа на сервере БД.
+
+   Если у выделенной роли приложения ещё нет пароля для TCP, администратор БД может
+   задать его через `sudo -u postgres psql -X -d postgres`. В консоли `psql` выполните
+   команды ниже, подставив имя роли. Затем внесите тот же пароль в `deploy/db.env`.
+
+   ```sql
+   SET password_encryption = 'scram-sha-256';
+   \password vacancies_app
+   \q
+   ```
+
+5. Проверьте TCP и пароль из сети Compose без запуска приложения. Команда использует
+   реквизиты из `deploy/db.env` и выводит адрес сервера, имя БД и число вакансий,
+   если таблица уже существует.
+
+   ```bash
+   docker compose run --rm --no-deps -T backend python - <<'PY'
+   import asyncio
+   import asyncpg
+   from app.config import Settings
+
+   async def main():
+       conn = await asyncpg.connect(Settings().database_url, timeout=5)
+       try:
+           row = await conn.fetchrow("SELECT current_database() AS db, inet_server_addr() AS server")
+           print(dict(row))
+           if await conn.fetchval("SELECT to_regclass('public.vacancy') IS NOT NULL"):
+               print("Вакансий:", await conn.fetchval("SELECT count(*) FROM public.vacancy"))
+       finally:
+           await conn.close()
+
+   asyncio.run(main())
+   PY
+   ```
+
+6. Запустите приложение и дождитесь готовности подбора.
+
+   ```bash
+   docker compose up -d --build
+   docker compose ps
+   curl -fsS http://127.0.0.1:8080/api/v1/status
+   docker compose logs --tail=100 backend
+   ```
+
+### 3. На сервере с контейнерной БД, HTTPS и резервными копиями
+
+1. Направьте DNS-запись своего домена на сервер. Откройте входящий доступ к
+   TCP-портам 80 и 443 для Caddy и убедитесь, что их не занимают другие сервисы.
+   В `nano .env` задайте серверный режим и подставьте свой домен и контакт ACME.
+
+   ```dotenv
+   COMPOSE_PROJECT_NAME=cvfit-server
+   COMPOSE_FILE=docker-compose.yml:deploy/compose.db.yml:deploy/compose.server.yml
+   APP_ENV=production
+   PUBLIC_BASE_URL=https://cvfit.example.org
+   DOMAIN=cvfit.example.org
+   ACME_EMAIL=operator@example.org
+   ```
+
+2. В `deploy/db.env` задайте `DB_MODE=managed`, `POSTGRES_HOST=db`, `POSTGRES_PORT=5432`,
+   `POSTGRES_DB=vacancies`, `POSTGRES_USER=vacancies` и `DB_AUTO_MIGRATE=true`.
+   На новом сервере оставьте сгенерированный `POSTGRES_PASSWORD`.
+3. В `backend/.env` оставьте рабочие настройки SMTP из общей подготовки и включите
+   HTTPS-cookie. Подставьте адрес администратора и уникальный пароль длиной минимум
+   12 символов. Случайный пароль можно сгенерировать командой `openssl rand -hex 24`.
+
+   ```dotenv
+   COOKIE_SECURE=true
+   ADMIN_EMAIL=admin@example.org
+   ADMIN_PASSWORD=
+   ```
+
+4. В `collector/.env` включите сбор из API «Работа России». Интервал должен быть
+   от 1 до 1440 минут. Первый запуск на пустой БД выполняет полный сбор из API,
+   поэтому его длительность и количество загруженных вакансий зависят от источника.
+
+   ```dotenv
+   COLLECTOR_SOURCE=api
+   COLLECTOR_ENABLED=true
+   COLLECTOR_INCREMENTAL_INTERVAL_MIN=360
+   COLLECTOR_FULL_RUN_TIME=03:00
+   ```
+
+5. В `deploy/backup.env` проверьте время, часовой пояс и число сохраняемых копий.
+   Путь `/backups` соответствует именованному тому в Compose.
+
+   ```dotenv
+   BACKUP_TIME=02:00
+   BACKUP_TIMEZONE=Europe/Moscow
+   BACKUP_RETENTION=7
+   BACKUP_DIR=/backups
+   ```
+
+6. Запустите сервисы и проверьте HTTPS. Подставьте свой домен в команду `curl`.
+   После готовности приложения выполните пробное резервное копирование.
+
+   ```bash
+   docker compose config --quiet
+   docker compose up -d --build
+   docker compose ps
+   curl -fsS https://cvfit.example.org/api/v1/status
+   docker compose logs --tail=100 backend proxy backup
+   docker compose exec -T backup sh /opt/backup/backup.sh once
+   docker compose exec -T backup ls -l /backups
+   ```
 
 ## Настройки
 
@@ -80,13 +340,25 @@ COMPOSE_FILE=docker-compose.yml:deploy/compose.db.yml:deploy/compose.server.yml
 
 - `USER-bge-m3` — 1024 измерения, CLS pooling, L2, окна до 8192 токенов.
 - `rubert-mini-frida-ner` — BIO шести типов, окна 512/128, координаты в нормализованном поле.
-- `mmarco-mMiniLMv2-L12-H384-v1` — кросс-энкодер, сырой логит и один sigmoid в приложении.
+  На вход подаётся предобработанное поле «Требования». После инференса удаляются сущности
+  `SOFT_SKILL` и фрагменты без букв и цифр.
+- `mmarco-mMiniLMv2-L12-H384-v1` — кросс-энкодер ONNX INT8 на CPU. Оценивает требования
+  до 30 отобранных вакансий, приложение применяет один sigmoid к каждому логиту.
+  По умолчанию до четырёх пакетов обрабатываются одновременно. Число потоков задаёт
+  `ML_CROSS_ENCODER_WORKERS` в `ml/.env`, например `2` для сервера с двумя ядрами.
 - Эталон — 20 000 вакансий запуска `8b001c18-dd71-4128-bf37-82e8f009f08e`,
   `reference_id=trudvsem-20000-66d729a0f8051cbb`, снимок `2026-10-19T19:26:44Z`.
 
 Скачивание публичных файлов, проверка hashes, упаковка приватной NER и ограничения качества
 описаны в [models/README.md](models/README.md). При старте модели загружаются офлайн, hashes
 сверяются, несовместимая размерность останавливает запуск с понятной ошибкой.
+При первом запуске после обновления фильтра NER бэкенд пересчитывает требования
+сохранённых вакансий и признаки эталона до готовности подбора. Для эталона он берёт
+совместимые векторы и требования из БД, в том числе уже подготовленные на этапе пересчёта.
+Отсутствующие результаты рассчитываются пакетами по 32 вакансии с учётом настроек моделей.
+Векторы выделенных требований рассчитываются при сборе и переиспользуются по тексту и версии
+би-энкодера. При первом запуске после обновления недостающие векторы старых вакансий
+вычисляются пакетами до готовности подбора.
 
 ## Демонстрация
 
@@ -113,14 +385,15 @@ COMPOSE_FILE=docker-compose.yml:deploy/compose.db.yml:deploy/compose.server.yml
 
 ```bash
 # разовый backup в том, смонтированный в /backups сервисом backup
-docker compose exec backup /opt/backup/backup.sh once
+docker compose exec -T backup sh /opt/backup/backup.sh once
 # восстановление ТОЛЬКО в новую БД (не поверх рабочей)
-docker compose exec backup /opt/backup/restore.sh /backups/<файл>.dump cvfit_restore
+docker compose exec -T backup sh /opt/backup/restore.sh /backups/archive.dump cvfit_restore
 ```
 
 Сервис `backup` в серверном overlay делает ежедневный `pg_dump` в custom-формате, проверяет
 читаемость, публикует файл атомарно и хранит 7 успешных копий (настраивается). Restore
 создаёт явно названную новую БД, проверяет архив и печатает количество вакансий и пользователей.
+Подставьте имя своего архива вместо `archive.dump`.
 Копии содержат персональные данные и не публикуются веб-сервером.
 
 ## Проверки
@@ -154,7 +427,7 @@ CI проверяет стиль и типы backend и frontend, а также 
 
 ## Документация
 
-- [docs/integration/README.md](docs/integration/README.md) — запуск, сценарии, ошибки, поставка.
+- [Сценарии запуска](#сценарии-запуска) — настройки `.env`, команды Compose и проверка готовности.
 - [docs/integration/IMPLEMENTATION_REPORT.md](docs/integration/IMPLEMENTATION_REPORT.md) — фактические
   результаты, измерения и внешние препятствия.
 - [docs/integration/REPOSITORY_CLEANUP_INSTRUCTION.md](docs/integration/REPOSITORY_CLEANUP_INSTRUCTION.md) —

@@ -1,0 +1,13 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_____________________ test_ML_07_offline_production_smoke ______________________
+tests/test_real_models.py:36: in test_ML_07_offline_production_smoke
+    assert page.json()["items"], "Модель не вывела ни одной вакансии с совпадающими навыками"
+E   AssertionError: Модель не вывела ни одной вакансии с совпадающими навыками
+E   assert []
+----------------------------- Captured stderr call -----------------------------
+Loading weights:   0%|          | 0/119 [00:00<?, ?it/s]Loading weights: 100%|██████████| 119/119 [00:00<00:00, 6118.27it/s]
+Loading weights:   0%|          | 0/391 [00:00<?, ?it/s]Loading weights: 100%|██████████| 391/391 [00:00<00:00, 9796.38it/s]
+=========================== short test summary info ============================
+FAILED tests/test_real_models.py::test_ML_07_offline_production_smoke - Asser...
+1 failed, 93 deselected in 105.73s (0:01:45)

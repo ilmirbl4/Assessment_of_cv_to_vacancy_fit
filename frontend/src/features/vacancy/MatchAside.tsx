@@ -23,7 +23,7 @@ export function MatchAside({ vacancy }: { vacancy: VacancyDetail }) {
   const partial = vacancy.requirements.filter((r) => r.status === 'partially_covered').length;
   const tone = percent === null ? 'neutral' : (matchTone(percent) as keyof typeof toneText);
   return (
-    <Card as="div" className="sticky top-22 w-80 shrink-0 self-start">
+    <Card as="div" className="w-full shrink-0 lg:sticky lg:top-22 lg:w-80 lg:self-start">
       {percent !== null ? (
         <>
           <h2 className="text-sm font-medium text-text-muted">Соответствие резюме</h2>

@@ -61,10 +61,14 @@ export function MatchingPage() {
     if (start.isPending) return;
     setStartError(null);
     setNoResume(false);
+    form.clearErrors('region_codes');
     start.mutate(toMatchFilters(values), {
       onSuccess: () => setParams({ page: '1' }),
       onError: (e) => {
-        if (e instanceof ApiError && e.code === 'RESUME_NOT_FOUND') setNoResume(true);
+        if (e instanceof ApiError && (e.fields.region_codes || e.fields.region_code)) {
+          form.setError('region_codes', { message: e.fields.region_codes || e.fields.region_code });
+          void dictionaries.refetch();
+        } else if (e instanceof ApiError && e.code === 'RESUME_NOT_FOUND') setNoResume(true);
         else if (e instanceof ApiError && e.code === 'RESUME_NOT_READY') {
           setStartError('Резюме ещё обрабатывается. Повторите подбор через несколько секунд.');
         } else setStartError(errorMessage(e));

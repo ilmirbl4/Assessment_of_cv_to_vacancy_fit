@@ -1,0 +1,7 @@
+.venv/bin/python -m ruff check app scripts tests
+All checks passed!
+.venv/bin/python -m ruff format --check app scripts tests
+93 files already formatted
+.venv/bin/python -m mypy app
+Success: no issues found in 80 source files
+exit=0

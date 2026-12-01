@@ -27,6 +27,7 @@ function toCard(vacancy: SeedVacancy, percent: number): VacancyCard {
     salary_from: vacancy.salary_from,
     salary_to: vacancy.salary_to,
     employer_name: vacancy.employer_name,
+    region_name: REGIONS.find((region) => region.code === vacancy.region_code)?.name ?? 'Регион не указан',
     published_at: vacancy.published_at,
     match_percent: percent,
   };
@@ -34,9 +35,10 @@ function toCard(vacancy: SeedVacancy, percent: number): VacancyCard {
 
 /** Применяет фильтры подбора к активным вакансиям. */
 function applyFilters(filters: MatchFilters): SeedVacancy[] {
+  const regions = filters.region_codes?.length ? filters.region_codes : (filters.region_code ? [filters.region_code] : []);
   return VACANCIES.filter((v) => {
     if (!v.is_active) return false;
-    if (filters.region_code && v.region_code !== filters.region_code) return false;
+    if (regions.length && !regions.includes(v.region_code)) return false;
     if (filters.employment_type && v.employment_type !== filters.employment_type) return false;
     if (filters.schedule && v.schedule !== filters.schedule) return false;
     if (filters.experience && v.experience !== filters.experience) return false;
@@ -50,13 +52,14 @@ function applyFilters(filters: MatchFilters): SeedVacancy[] {
 
 function buildPage(db: DbState, userId: string, run: StoredRun, page: number): MatchPage {
   const skills = readySkills(db, userId) ?? [];
-  const total = run.ids.length;
+  const ranked = run.ids
+    .map((id) => VACANCIES.find((v) => v.id === id) as SeedVacancy)
+    .map((v) => toCard(v, matchPercent(v, skills)))
+    .filter((v) => v.match_percent > 0);
+  const total = ranked.length;
   const totalPages = Math.ceil(total / PAGE_SIZE);
   const safePage = Math.min(Math.max(page, 1), Math.max(totalPages, 1));
-  const items = run.ids
-    .slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
-    .map((id) => VACANCIES.find((v) => v.id === id) as SeedVacancy)
-    .map((v) => toCard(v, matchPercent(v, skills)));
+  const items = ranked.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   return {
     run_id: run.run_id,
     created_at: run.created_at,
@@ -69,8 +72,13 @@ function buildPage(db: DbState, userId: string, run: StoredRun, page: number): M
   };
 }
 
+const activeRegions = new Set(VACANCIES.filter((vacancy) => vacancy.is_active).map((vacancy) => vacancy.region_code));
+
 export const matchingHandlers = [
-  route('get', '/dictionaries', () => HttpResponse.json(DICTIONARIES)),
+  route('get', '/dictionaries', () => HttpResponse.json({
+    ...DICTIONARIES,
+    regions: DICTIONARIES.regions.filter((region) => activeRegions.has(region.code)),
+  })),
 
   route('post', '/matching/runs', async ({ request }) => {
     const auth = authorize('seeker');
@@ -95,6 +103,7 @@ export const matchingHandlers = [
           b.v.published_at.localeCompare(a.v.published_at) ||
           Number(a.v.id) - Number(b.v.id),
       )
+      .filter(({ percent }) => percent > 0)
       .slice(0, MAX_RESULTS)
       .map(({ v }) => v.id);
 
@@ -123,7 +132,6 @@ export const matchingHandlers = [
     const detail: VacancyDetail = {
       ...toCard(vacancy, 0),
       match_percent: skills ? matchPercent(vacancy, skills) : null,
-      region_name: REGIONS.find((r) => r.code === vacancy.region_code)?.name ?? '',
       source_url: `https://trudvsem.ru/vacancy/card/${vacancy.id}`,
       is_active: vacancy.is_active,
       is_favorite: (auth.db.favorites[auth.user.id] ?? []).some((f) => f.vacancy_id === vacancy.id),

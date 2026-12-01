@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Sequence
 from datetime import datetime, time, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,12 +16,15 @@ from scipy.stats import ks_2samp
 
 from app.collector.json_source import checksum, records
 from app.collector.normalizer import normalize
+from app.domain.models import NormalizedVacancy
 from app.ml.artifacts import fingerprint
+from app.ml.factory import MlComponents
 from app.ml.vacancy_text import vacancy_embedding_text
 from app.monitoring.statistics import adversarial, indicator
 from app.repositories.postgres._mapping import vector_from_text
 
 SKILL_TYPES = {"HARD_SKILL", "SOFT_SKILL", "LANGUAGE"}
+REFERENCE_BATCH_SIZE = 32
 
 
 def skill_key(value: Any) -> Any:
@@ -38,12 +43,21 @@ def features(category: Any, requirements: Any, embedding: Any) -> Any:
     }
 
 
-def compute_reference(raw: Any, ml: Any) -> Any:
-    """Computes reference features with the active models."""
-    norm = normalize(raw)
-    embedding = ml.bi_encoder.encode([vacancy_embedding_text(norm.title, norm.requirements, norm.duties)])[0]
-    reqs = [{"type": r.type.value, "text": r.text} for r in ml.extractor.extract(norm)]
-    return features(norm.professional_area, reqs, embedding)
+def _fill_reference_inputs(
+    ml: MlComponents,
+    vacancies: Sequence[NormalizedVacancy],
+    embeddings: dict[str, Sequence[float]],
+    requirements: dict[str, list[dict[str, str]]],
+) -> None:
+    missing_vectors = [v for v in vacancies if v.id not in embeddings]
+    if missing_vectors:
+        texts = [vacancy_embedding_text(v.title, v.requirements, v.duties) for v in missing_vectors]
+        embeddings.update(zip((v.id for v in missing_vectors), ml.bi_encoder.encode(texts), strict=True))
+    missing_requirements = [v for v in vacancies if v.id not in requirements]
+    if missing_requirements:
+        extracted = ml.extractor.extract_many(missing_requirements)
+        for v, reqs in zip(missing_requirements, extracted, strict=True):
+            requirements[v.id] = [{"type": r.type.value, "text": r.text} for r in reqs]
 
 
 class Monitoring:
@@ -58,7 +72,63 @@ class Monitoring:
         self.centroid: Any = None
         self.vocabulary: set[str] = set()
 
-    async def prepare_reference(self) -> Any:
+    async def _store_reference_batch(self, rows: Sequence[tuple[str, str, dict[str, Any]]]) -> None:
+        await self.c.database.pool.executemany(
+            """INSERT INTO reference_features(reference_id,pipeline_id,source_id,content_hash,features)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT (reference_id,pipeline_id,source_id) DO UPDATE
+            SET content_hash=excluded.content_hash,features=excluded.features
+            WHERE reference_features.content_hash IS DISTINCT FROM excluded.content_hash""",
+            [(self.reference_id, self.feature_id, source_id, content_hash, f) for source_id, content_hash, f in rows],
+        )
+
+    async def _prepare_reference_batch(self, vacancies: Sequence[NormalizedVacancy], rebuild_job: str) -> None:
+        c = self.c
+        ids = c.repos.models._active
+        rows = await c.database.pool.fetch(
+            """SELECT b.source_id,e.embedding::text AS stored_vector,s.analysis->'embedding' AS staged_vector,
+            CASE
+                WHEN s.analysis ? 'requirements' THEN s.analysis->'requirements'
+                WHEN a.vacancy_id IS NOT NULL OR (v.content_hash=b.content_hash AND v.model_version=$6) THEN COALESCE(
+                    (SELECT jsonb_agg(jsonb_build_object('type',r.requirement_type,'text',r.text))
+                     FROM vacancy_requirement r WHERE r.vacancy_id=v.id AND r.extractor_model_id=$7),
+                    '[]'::jsonb)
+            END AS requirements
+            FROM unnest($1::text[],$2::bytea[]) AS b(source_id,content_hash)
+            LEFT JOIN vacancy v ON v.source_id=b.source_id
+            LEFT JOIN vacancy_embedding e ON e.vacancy_id=v.id AND e.model_id=$3 AND e.dim=$4
+                AND e.content_hash=b.content_hash
+            LEFT JOIN vacancy_analysis a ON a.vacancy_id=v.id AND a.pipeline_id=$6
+                AND a.content_hash=b.content_hash AND a.ner_id=$7
+            LEFT JOIN staged_vacancy s ON s.vacancy_id=v.id AND s.job_id=$5 AND s.content_hash=v.content_hash
+                AND s.analysis->>'hash'=encode(b.content_hash,'hex')""",
+            [v.id for v in vacancies],
+            [v.content_hash for v in vacancies],
+            ids.bi_id,
+            ids.bi_dim,
+            rebuild_job,
+            c.ml.vacancy_model_version,
+            ids.ner_id,
+        )
+        embeddings: dict[str, Sequence[float]] = {}
+        requirements: dict[str, list[dict[str, str]]] = {}
+        for row in rows:
+            source_id = row["source_id"]
+            if row["staged_vector"] is not None:
+                embeddings[source_id] = row["staged_vector"]
+            elif row["stored_vector"] is not None:
+                embeddings[source_id] = vector_from_text(row["stored_vector"])
+            if row["requirements"] is not None:
+                requirements[source_id] = row["requirements"]
+        if len(embeddings) < len(vacancies) or len(requirements) < len(vacancies):
+            await c.ml.run(_fill_reference_inputs, c.ml, vacancies, embeddings, requirements)
+        await self._store_reference_batch(
+            [
+                (v.id, v.content_hash.hex(), features(v.professional_area, requirements[v.id], embeddings[v.id]))
+                for v in vacancies
+            ]
+        )
+
+    async def prepare_reference(self, rebuild_job: str) -> Any:
         """Verifies the reference package and reuses compatible cached features."""
         c = self.c
         db = c.database
@@ -68,7 +138,8 @@ class Monitoring:
         for name, sha in manifest["files"].items():
             if await asyncio.to_thread(checksum, root / name) != sha:
                 raise ValueError("Повреждён эталон: " + name)
-        if manifest["count"] != 20000:
+        total = manifest["count"]
+        if total != 20000:
             raise ValueError("Общий эталон должен содержать 20000 вакансий")
         self.reference_id = manifest["reference_id"]
         self.manifest = manifest
@@ -80,73 +151,50 @@ class Monitoring:
                 self.feature_id,
             )
         }
+        updated = False
         precomputed = manifest.get("precomputed_features", {})
-        if precomputed.get("pipeline_id") == self.feature_id and len(saved) < 20000:
+        if precomputed.get("pipeline_id") == self.feature_id and len(saved) < total:
             cache_path = root / precomputed["file"]
             if await asyncio.to_thread(checksum, cache_path) != precomputed["sha256"]:
                 raise ValueError("Повреждён кэш эталона")
-            for item in records(cache_path, s.json_max_bytes):
-                if item["source_id"] not in saved:
-                    await db.pool.execute(
-                        """INSERT INTO reference_features(reference_id,pipeline_id,source_id,content_hash,features)
-                        VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING""",
-                        self.reference_id,
-                        self.feature_id,
-                        item["source_id"],
-                        item["content_hash"],
-                        item["features"],
-                    )
-                    saved[item["source_id"]] = item["content_hash"]
-        ids = c.repos.models._active
-        seen = set()
-        for raw in records(root / "vacancies.jsonl.gz", s.json_max_bytes):
-            norm = normalize(raw)
-            source_id = norm.id
-            if source_id in seen:
-                raise ValueError("Повтор source_id в эталоне")
-            seen.add(source_id)
-            if saved.get(source_id) == norm.content_hash.hex():
-                continue
-            # Reuse only proven identical content and mathematical versions.
-            row = await db.pool.fetchrow(
-                """SELECT v.id,e.embedding::text vector,p.name category FROM vacancy v
-                JOIN vacancy_embedding e ON e.vacancy_id=v.id AND e.model_id=$2
-                    AND e.content_hash=v.content_hash
-                LEFT JOIN profession_category p ON p.id=v.category_id
-                WHERE v.source_id=$1 AND v.content_hash=$3 AND v.model_version=$4""",
-                source_id,
-                ids.bi_id,
-                norm.content_hash,
-                c.ml.vacancy_model_version,
-            )
-            if row:
-                reqs = await db.pool.fetch(
-                    """SELECT requirement_type AS type,text FROM vacancy_requirement
-                    WHERE vacancy_id=$1 AND extractor_model_id=$2""",
-                    row["id"],
-                    ids.ner_id,
-                )
-                f = features(row["category"], reqs, vector_from_text(row["vector"]))
-            else:
-                f = await c.ml.run(compute_reference, raw, c.ml)
-            await db.pool.execute(
-                """INSERT INTO reference_features(reference_id,pipeline_id,source_id,content_hash,features)
-                VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING""",
-                self.reference_id,
-                self.feature_id,
-                source_id,
-                norm.content_hash.hex(),
-                f,
-            )
-            if len(seen) % 100 == 0:
+            for batch in batched(records(cache_path, s.json_max_bytes), REFERENCE_BATCH_SIZE):
+                rows = [
+                    (item["source_id"], item["content_hash"], item["features"])
+                    for item in batch
+                    if item["source_id"] not in saved
+                ]
+                if rows:
+                    await self._store_reference_batch(rows)
+                    saved.update((source_id, content_hash) for source_id, content_hash, _ in rows)
+                    updated = True
+        await db.pool.execute(
+            "UPDATE pipeline_state SET phase='reference',progress=$1,total=$2,updated_at=now()",
+            min(len(saved), total),
+            total,
+        )
+        seen: set[str] = set()
+        seen_values: set[str] = set()
+        for batch in batched(records(root / "vacancies.jsonl.gz", s.json_max_bytes), REFERENCE_BATCH_SIZE):
+            pending = []
+            for raw in batch:
+                norm = normalize(raw, seen_values)
+                if norm.id in seen:
+                    raise ValueError("Повтор source_id в эталоне")
+                seen.add(norm.id)
+                if saved.get(norm.id) != norm.content_hash.hex():
+                    pending.append(norm)
+            if pending:
+                await self._prepare_reference_batch(pending, rebuild_job)
+                updated = True
                 await db.pool.execute(
-                    "UPDATE pipeline_state SET phase='reference',progress=$1,total=20000,updated_at=now()", len(seen)
+                    "UPDATE pipeline_state SET progress=greatest(progress,$1),updated_at=now()",
+                    min(len(seen), total),
                 )
-        if len(seen) != 20000:
+        if len(seen) != total:
             raise ValueError("Неполный эталон")
         cache_key = "reference:" + self.reference_id + ":" + self.feature_id
         cache = await db.pool.fetchval("SELECT payload FROM monitoring_cache WHERE cache_key=$1", cache_key)
-        if cache:
+        if cache and not updated:
             self.centroid = np.asarray(cache["centroid"])
             self.vocabulary = set(cache["vocabulary"])
             return

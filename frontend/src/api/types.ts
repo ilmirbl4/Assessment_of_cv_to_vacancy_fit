@@ -36,6 +36,7 @@ export interface Resume {
 
 export interface MatchFilters {
   region_code: string | null;
+  region_codes?: string[];
   min_salary: number | null;
   only_with_salary: boolean;
   employment_type: string | null;
@@ -49,6 +50,7 @@ export interface VacancyCard {
   salary_from: number | null;
   salary_to: number | null;
   employer_name: string;
+  region_name: string;
   published_at: string;
   match_percent: number;
 }
@@ -76,7 +78,6 @@ export interface Requirement {
 
 export interface VacancyDetail extends Omit<VacancyCard, 'match_percent'> {
   match_percent: number | null;
-  region_name: string;
   source_url: string;
   is_active: boolean;
   is_favorite: boolean;
@@ -85,7 +86,7 @@ export interface VacancyDetail extends Omit<VacancyCard, 'match_percent'> {
 }
 
 export interface FavoriteItem {
-  vacancy: Omit<VacancyCard, 'match_percent'>;
+  vacancy: Omit<VacancyCard, 'match_percent' | 'region_name'>;
   is_active: boolean;
   added_at: string;
 }

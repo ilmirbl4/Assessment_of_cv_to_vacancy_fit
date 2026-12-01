@@ -181,6 +181,7 @@ function buildVacancies(): SeedVacancy[] {
       is_active: i !== 151,
       skills,
       source_fields: [
+        { label: 'Типовая должность', value: title },
         { label: 'Обязанности', value: `Разработка и сопровождение сервисов.\nУчастие в проектировании архитектуры.\nПодготовка технической документации.` },
         { label: 'Требования', value: `Опыт работы: ${expName.toLowerCase()}.\nЗнание: ${skills.join(', ')}.` },
         { label: 'Условия', value: 'Официальное трудоустройство по ТК РФ.\nДобровольное медицинское страхование.' },
@@ -188,6 +189,9 @@ function buildVacancies(): SeedVacancy[] {
         { label: 'График работы', value: scheduleName },
         { label: 'Требуемый опыт', value: expName },
         { label: 'Образование', value: 'Высшее или неполное высшее' },
+        { label: 'Навыки', value: skills.join(', ') },
+        { label: 'Контакты', value: 'Электронная почта: recruiting@example.org' },
+        { label: 'Профессиональная область', value: 'Информационные технологии' },
       ],
     });
   }

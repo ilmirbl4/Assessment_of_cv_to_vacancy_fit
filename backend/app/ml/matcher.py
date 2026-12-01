@@ -70,7 +70,7 @@ def match_percent(
 class MatcherConfig:
     """Параметры сопоставления."""
 
-    phrases_per_requirement: int = 5
+    phrases_per_requirement: int = 3
     covered_threshold: float = 0.75
     partial_threshold: float = 0.45
     type_weights: Mapping[RequirementType, float] = field(default_factory=dict)
@@ -96,16 +96,18 @@ class RequirementMatcher:
         Args:
             vacancies: пары «идентификатор вакансии — требования».
             phrases: тексты фрагментов резюме; позиция фразы равна ``ord`` фрагмента.
-            prepared_vectors: заранее вычисленные векторы текстов, если есть.
+            prepared_vectors: готовые векторы требований и, если имеются, фрагментов резюме.
 
         Returns:
             Результаты в порядке ``vacancies``.
         """
-        unique_texts = list(dict.fromkeys([*phrases, *(r.text for _, reqs in vacancies for r in reqs)]))
         vectors = dict(prepared_vectors or {})
-        missing_texts = [text for text in unique_texts if text not in vectors]
-        if phrases and missing_texts:
-            vectors.update(zip(missing_texts, self._encoder.encode(missing_texts), strict=True))
+        if phrases:
+            if any(r.text not in vectors for _, requirements in vacancies for r in requirements):
+                raise RuntimeError("Не подготовлены векторы требований вакансий")
+            missing_phrases = [text for text in dict.fromkeys(phrases) if text not in vectors]
+            if missing_phrases:
+                vectors.update(zip(missing_phrases, self._encoder.encode(missing_phrases), strict=True))
         phrase_vectors = np.asarray([vectors[p] for p in phrases], dtype=np.float32)
         pair_positions: dict[tuple[str, str], int] = {}
         pairs: list[tuple[str, str]] = []

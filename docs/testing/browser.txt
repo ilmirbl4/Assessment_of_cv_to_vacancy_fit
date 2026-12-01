@@ -1,0 +1,15 @@
+..s..s..s..s..s..s                                                       [100%]
+=============================== warnings summary ===============================
+tests/test_browser.py::test_UI_03_password_recovery[firefox]
+  /media/ilmir/University/ТРПС/Курсовая/Assessment_of_cv_to_vacancy_fit/backend/.venv/lib/python3.13/site-packages/pydantic/_internal/_generate_schema.py:2346: UnsupportedFieldAttributeWarning: The 'alias' attribute with value 'body' was provided to the `Field()` function, which has no effect in the context it was used. 'alias' is field-specific metadata, and can only be attached to a model field using `Annotated` metadata or by assignment. This may have happened because an `Annotated` type alias using the `type` statement was used, or if the `Field()` function was attached to a single member of a union type.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_browser.py:200: Для Яндекс Браузера задайте CVFIT_YANDEX_BINARY и CVFIT_YANDEX_DRIVER
+SKIPPED [1] tests/test_browser.py:258: Для Яндекс Браузера задайте CVFIT_YANDEX_BINARY и CVFIT_YANDEX_DRIVER
+SKIPPED [1] tests/test_browser.py:293: Для Яндекс Браузера задайте CVFIT_YANDEX_BINARY и CVFIT_YANDEX_DRIVER
+SKIPPED [1] tests/test_browser.py:313: Для Яндекс Браузера задайте CVFIT_YANDEX_BINARY и CVFIT_YANDEX_DRIVER
+SKIPPED [1] tests/test_browser.py:342: Для Яндекс Браузера задайте CVFIT_YANDEX_BINARY и CVFIT_YANDEX_DRIVER
+SKIPPED [1] tests/test_browser.py:419: Для Яндекс Браузера задайте CVFIT_YANDEX_BINARY и CVFIT_YANDEX_DRIVER
+12 passed, 6 skipped, 92 deselected, 1 warning in 67.84s (0:01:07)

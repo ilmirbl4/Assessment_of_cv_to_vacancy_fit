@@ -1,0 +1,30 @@
+2026-12-01T02:32:01+03:00
+Linux x86_64
+Ubuntu 26.04.1 LTS
+CPU(s):                                  6
+Model name:                              Intel(R) Core(TM) i5-9400F CPU @ 2.90GHz
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi       5.6Gi       4.7Gi       251Mi       5.3Gi       9.4Gi
+/dev/sda1 fuseblk /media/ilmir
+tmpfs tmpfs /tmp
+Docker version 29.9.0, build f415da8
+Docker Compose version v2.24.6-desktop.1
+docker compose config --quiet exit=0
+v22.23.3
+postgres (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+Python 3.13.13
+asyncpg               0.32.0
+fastapi               0.162.0
+onnxruntime           1.32.0
+pytest                9.1.1
+scikit-learn          1.9.1
+scipy                 1.18.1
+selenium              4.54.0
+sentence-transformers 6.2.0
+torch                 2.15.0+cpu
+7cef75fc5b6b6471d6bf8c318cc0a5256afe5ab0208169aa10e5876741b73a83  docs/ТЗ_Система_подбора_вакансий.pdf
+95114e5aede80c33d02aa6d22673395e08ffc4cf05cd796229cf6a91999a6a22  models/manifest.json
+47ddea372e01081269d1a2a49692f90e393d8a8a897f4b551d0f3aff97328820  data/reference/manifest.json
+bbb46fb70c195a19512c9bc5353c883783a8369bd95adfac99222f910785e9b8  backend/app/reference/industries.json
+62376d08531804a8dd78dd9fe720eb59a045fcb2fb2f59b233bbcd871cfa8ee4  backend/app/reference/regions.json
+50dbbf4743c94a78cfb6bd5e12627c6581a476fe23b95943e7e70556cb4f2b76  backend/app/reference/consent.json

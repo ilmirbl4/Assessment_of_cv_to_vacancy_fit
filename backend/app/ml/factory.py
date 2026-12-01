@@ -72,15 +72,19 @@ class MlComponents:
 def build_ml(settings: Settings) -> MlComponents:
     """Load all mandatory artifacts; never fall back to lexical scores."""
     from app.ml.bi_encoder import SentenceTransformersBiEncoder
-    from app.ml.cross_encoder import SentenceTransformersPairScorer
+    from app.ml.cross_encoder import OnnxPairScorer
     from app.ml.ner import FridaRequirementExtractor
 
     return MlComponents(
         FridaRequirementExtractor(settings.ml_ner_path, settings.ml_torch_threads, settings),
         RuleResumeSegmenter(),
         SentenceTransformersBiEncoder(settings.ml_bi_encoder_path, settings.ml_torch_threads, settings),
-        SentenceTransformersPairScorer(
-            settings.ml_cross_encoder_path, settings.ml_manifest_path, settings.ml_batch_size
+        OnnxPairScorer(
+            settings.ml_cross_encoder_path,
+            settings.ml_manifest_path,
+            settings.ml_batch_size,
+            settings.ml_torch_threads,
+            workers=settings.ml_cross_encoder_workers,
         ),
         settings.ml_max_pending,
     )

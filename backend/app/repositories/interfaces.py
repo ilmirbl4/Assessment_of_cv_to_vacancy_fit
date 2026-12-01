@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Protocol
 
@@ -154,7 +154,7 @@ class ResumeRepository(Protocol):
 class VacancyRepository(Protocol):
     """Вакансии."""
 
-    async def get(self, vacancy_id: str) -> Vacancy | None:
+    async def get(self, vacancy_id: str, *, include_raw: bool = False) -> Vacancy | None:
         """Возвращает вакансию по идентификатору."""
         ...
 
@@ -168,6 +168,14 @@ class VacancyRepository(Protocol):
 
     async def get_ingest_states(self, ids: Collection[str], model_version: str) -> dict[str, IngestState]:
         """Состояние найденных вакансий для решения о пересчёте."""
+        ...
+
+    async def missing_requirement_vectors(self, texts: Collection[str]) -> list[str]:
+        """Тексты требований без вектора текущего би-энкодера."""
+        ...
+
+    async def save_requirement_vectors(self, vectors: Mapping[str, Embedding]) -> None:
+        """Сохраняет векторы требований по тексту и модели."""
         ...
 
     async def upsert_batch(

@@ -7,7 +7,12 @@ export const matchKey = (page: number) => ['match', 'current', page] as const;
 
 /** Справочники для фильтров (`GET /dictionaries`). */
 export function useDictionaries() {
-  return useQuery({ queryKey: ['dictionaries'], queryFn: api.dictionaries, staleTime: Infinity });
+  return useQuery({
+    queryKey: ['dictionaries'],
+    queryFn: api.dictionaries,
+    refetchInterval: (query) => query.state.error instanceof ApiError && query.state.error.status === 503 ? 3000 : 60000,
+    refetchOnWindowFocus: true,
+  });
 }
 
 /**

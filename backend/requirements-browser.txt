@@ -1,0 +1,3 @@
+-r requirements-test.txt
+
+selenium==4.54.0

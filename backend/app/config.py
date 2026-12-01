@@ -11,6 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_RESULTS = 100
+MAX_RERANK_CANDIDATES = 30
 PAGE_SIZE = 10
 MAX_PAGE = 10
 MAX_JSON_BODY_BYTES = 64 * 1024
@@ -66,15 +67,16 @@ class Settings(BaseSettings):
     smtp_timeout_s: int = 10
     resume_min_text_chars: int = 100
     resume_processing_timeout_s: float = 25
-    match_rerank_top_n: int = 300
-    match_phrases_per_requirement: int = 5
+    match_rerank_top_n: int = Field(default=MAX_RERANK_CANDIDATES, ge=1)
+    match_phrases_per_requirement: int = 3
     ml_covered_threshold: float = 0.75
     ml_partial_threshold: float = 0.45
     ml_cross_encoder_path: str = "/models/mmarco-mMiniLMv2-L12-H384-v1"
     ml_bi_encoder_path: str = "/models/USER-bge-m3"
     ml_ner_path: str = "/models/rubert-mini-frida-ner"
     ml_torch_threads: int = 2
-    ml_batch_size: int = 64
+    ml_batch_size: int = Field(default=64, ge=1)
+    ml_cross_encoder_workers: int = Field(default=4, ge=1, le=4)
     trudvsem_base_url: str = "https://opendata.trudvsem.ru/api/v1"
     collector_enabled: bool = True
     collector_incremental_interval_min: int = 360

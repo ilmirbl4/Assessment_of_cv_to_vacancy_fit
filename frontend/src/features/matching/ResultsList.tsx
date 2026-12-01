@@ -20,7 +20,7 @@ export function ResultsList({ data, onPage, onReset }: ResultsListProps) {
         <EmptyState
           icon={SearchX}
           title="Ничего не найдено"
-          description="По заданным фильтрам подходящих вакансий не найдено. Попробуйте ослабить фильтры: выбрать другой регион, снизить минимальную зарплату или снять отметку «Только с указанной зарплатой»."
+          description="По заданным фильтрам нет вакансий с положительным покрытием требований. Попробуйте изменить фильтры."
           action={
             <Button variant="secondary" onClick={onReset}>
               Сбросить фильтры

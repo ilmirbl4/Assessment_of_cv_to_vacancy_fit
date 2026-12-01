@@ -6,6 +6,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from itertools import batched
 from typing import Any
 
 from app.collector.normalizer import InvalidVacancyError, normalize
@@ -14,6 +15,7 @@ from app.domain.models import NormalizedVacancy, Vacancy
 from app.ml.factory import MlComponents
 from app.ml.vacancy_text import vacancy_embedding_text
 from app.repositories.interfaces import VacancyRepository
+from app.services.requirement_vectors import REQUIREMENT_BATCH_SIZE, store_requirement_batch
 
 log = logging.getLogger("app.collector.ingest")
 
@@ -65,14 +67,15 @@ def base_vacancy(norm: NormalizedVacancy, ml: MlComponents, now: datetime) -> Va
 
 
 def analyse_vacancies(norms: Sequence[NormalizedVacancy], ml: MlComponents, now: datetime) -> list[Vacancy]:
-    """Выделяет требования и считает векторы одним вызовом би-энкодера (синхронно: вызывать в потоке)."""
+    """Считает требования и векторы пакетом (синхронно: вызывать в потоке)."""
     if not norms:
         return []
     texts = [vacancy_embedding_text(n.title, n.requirements, n.duties) for n in norms]
     vectors = ml.bi_encoder.encode(texts)
+    requirements = ml.extractor.extract_many(norms)
     return [
-        replace(base_vacancy(norm, ml, now), requirements=tuple(ml.extractor.extract(norm)), embedding=vector)
-        for norm, vector in zip(norms, vectors, strict=True)
+        replace(base_vacancy(norm, ml, now), requirements=tuple(reqs), embedding=vector)
+        for norm, vector, reqs in zip(norms, vectors, requirements, strict=True)
     ]
 
 
@@ -120,6 +123,10 @@ class VacancyIngestor:
         analysed = await self._ml.run(
             analyse_vacancies, [n for vid, n in unique.items() if vid not in fresh], self._ml, now
         )
+        texts = list(dict.fromkeys(r.text for vacancy in analysed for r in vacancy.requirements))
+        missing_vectors = await self._repo.missing_requirement_vectors(texts)
+        for texts_batch in batched(missing_vectors, REQUIREMENT_BATCH_SIZE):
+            await store_requirement_batch(self._ml, self._repo, texts_batch)
         kept = [base_vacancy(unique[vid], self._ml, now) for vid in fresh]
         stored = await self._repo.upsert_batch(
             [*analysed, *kept], keep_analysis=fresh, ingestion_run_id=run_id, checkpoint=checkpoint

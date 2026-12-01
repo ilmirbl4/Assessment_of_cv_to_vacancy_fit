@@ -1,0 +1,14 @@
+.venv/bin/python -m pytest -m unit --junitxml=../docs/testing/unit.xml
+============================= test session starts ==============================
+platform linux -- Python 3.13.13, pytest-9.1.1, pluggy-1.7.0
+rootdir: /media/ilmir/University/ТРПС/Курсовая/Assessment_of_cv_to_vacancy_fit/backend
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.15.1, cov-7.1.0
+collected 96 items / 74 deselected / 22 selected
+
+tests/test_unit.py ......................                                [100%]
+
+- generated xml file: /media/ilmir/University/ТРПС/Курсовая/Assessment_of_cv_to_vacancy_fit/docs/testing/unit.xml -
+====================== 22 passed, 74 deselected in 0.32s =======================
+exit=0

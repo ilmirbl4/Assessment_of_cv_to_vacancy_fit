@@ -140,13 +140,32 @@ def _contacts(raw: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _text_list(value: object) -> str:
+    if isinstance(value, list):
+        return "\n".join(text for item in value if (text := clean_text(item)))
+    return clean_text(value)
+
+
 def build_source_fields(raw: Mapping[str, Any], timezone: str = "Europe/Moscow") -> tuple[SourceField, ...]:
     """Собирает поля страницы вакансии в порядке таблицы 8.3."""
     requirement = _as_mapping(raw.get("requirement"))
     company = _as_mapping(raw.get("company"))
+    category = _as_mapping(raw.get("category"))
+    workplace = _as_mapping(raw.get("workPlaceType"))
+    workplace_types = {
+        "workPlaceOrdinary": "Обычное рабочее место",
+        "workPlaceQuota": "Квотируемое рабочее место",
+        "workPlaceSpecial": "Специальное рабочее место",
+        "workPlaceForeign": "Для иностранных работников",
+    }
+    workplace_names = "\n".join(label for key, label in workplace_types.items() if workplace.get(key) is True)
+    qualification = clean_text(raw.get("qualification"))
+    required_qualification = clean_text(requirement.get("qualification"))
+    extra_qualification = required_qualification if qualification and qualification != required_qualification else ""
     years = parse_experience(requirement.get("experience"))
     work_places = raw.get("work_places")
     places = str(int(work_places)) if isinstance(work_places, int | float) and work_places > 0 else ""
+    training_days = raw.get("trainingDays")
     modified = ""
     if raw.get("date_modify"):
         try:
@@ -160,11 +179,13 @@ def build_source_fields(raw: Mapping[str, Any], timezone: str = "Europe/Moscow")
         ("Обязанности", clean_text(raw.get("duty"))),
         ("Требования", clean_text(raw.get("requirements"))),
         ("Навыки", ", ".join(_skills(raw))),
-        ("Квалификация", clean_text(raw.get("qualification"))),
+        ("Квалификация", qualification or required_qualification),
+        ("Дополнительные требования к квалификации", extra_qualification),
         ("Образование", clean_text(requirement.get("education"))),
         ("Требуемый опыт", _years(years) if years is not None else ""),
         ("Тип занятости", clean_text(raw.get("employment"))),
         ("График работы", clean_text(raw.get("schedule"))),
+        ("Смены", _text_list(raw.get("shift"))),
         ("Комментарий к графику", clean_text(raw.get("scheduleTypeComment"))),
         ("Условия", clean_text(raw.get("conditions"))),
         ("Социальные гарантии", clean_text(raw.get("benefit"))),
@@ -172,17 +193,29 @@ def build_source_fields(raw: Mapping[str, Any], timezone: str = "Europe/Moscow")
         ("Премии", clean_text(_as_mapping(raw.get("term")).get("text"))),
         ("Дата выхода на работу", _date_ru(hire) if re.match(r"^\d{4}-\d{2}-\d{2}", hire) else hire),
         ("Количество рабочих мест", places),
+        ("Дней обучения", str(training_days) if type(training_days) is int and training_days > 0 else ""),
         ("Типовая должность", clean_text(raw.get("typicalPosition"))),
-        ("Профессиональная область", clean_text(_as_mapping(raw.get("category")).get("specialisation"))),
+        ("Код профессии", clean_text(raw.get("code_profession"))),
+        ("Профессиональная область", clean_text(category.get("specialisation"))),
+        ("Отрасль", clean_text(category.get("industry"))),
         ("Адрес", _addresses(raw)),
         ("Офис", clean_text(raw.get("addressOffice"))),
         ("Медицинские документы", clean_text(raw.get("medicalDocuments"))),
         ("Медицинская справка", clean_text(raw.get("medicalCertificate"))),
         ("Квотируемое место для социально защищённых категорий", clean_text(raw.get("social_protected"))),
+        ("Тип рабочего места", workplace_names),
+        ("Категории соискателей", _text_list(workplace.get("workPlaceSocialProtected"))),
+        ("Другие категории соискателей", clean_text(workplace.get("workPlaceSocialProtectedOthers"))),
+        ("Группа инвалидности", clean_text(workplace.get("workPlaceDisabilityGroup"))),
         ("Контактное лицо", clean_text(raw.get("contact_person"))),
         ("Контакты", _contacts(raw)),
+        ("Электронная почта работодателя", clean_text(company.get("email"))),
+        ("Сайт работодателя", clean_text(company.get("site"))),
+        ("Страница работодателя", clean_text(company.get("url"))),
         ("ИНН работодателя", clean_text(company.get("inn"))),
+        ("КПП работодателя", clean_text(company.get("kpp"))),
         ("ОГРН работодателя", clean_text(company.get("ogrn"))),
+        ("Кадровое агентство", "Да" if company.get("hr-agency") is True else ""),
         ("Источник", clean_text(raw.get("source"))),
         ("Дата создания", _date_ru(str(raw.get("creation-date") or ""))),
         ("Дата изменения", modified),

@@ -2,29 +2,39 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
+from itertools import batched
 from typing import Any
 
 from app.collector.normalizer import normalize
+from app.ml.factory import MlComponents
 from app.ml.vacancy_text import vacancy_embedding_text
-from app.repositories.postgres._mapping import vector_to_text
+from app.services.requirement_vectors import REQUIREMENT_BATCH_SIZE, store_requirement_batch
 
 
-def prepare(raw: Any, ml: Any, need_bi: Any, need_ner: Any) -> Any:
-    """Only recompute affected neural stages."""
-    norm = normalize(raw)
-    result: dict[str, Any] = {
-        "hash": norm.content_hash.hex(),
-        "requirements_text": norm.requirements,
-        "duties_text": norm.duties,
+def _prepare_batch(
+    pending: Sequence[tuple[int, Mapping[str, Any], bool, bool]], ml: MlComponents
+) -> dict[int, dict[str, Any]]:
+    """Batch the vacancies that need each model independently."""
+    normalized = [(vid, normalize(raw), need_bi, need_ner) for vid, raw, need_bi, need_ner in pending]
+    analyses: dict[int, dict[str, Any]] = {
+        vid: {"hash": v.content_hash.hex(), "requirements_text": v.requirements, "duties_text": v.duties}
+        for vid, v, _, _ in normalized
     }
-    if need_bi:
-        result["embedding"] = list(
-            ml.bi_encoder.encode([vacancy_embedding_text(norm.title, norm.requirements, norm.duties)])[0]
-        )
-    if need_ner:
-        result["requirements"] = [{**asdict(r), "type": r.type.value} for r in ml.extractor.extract(norm)]
-    return result
+    need_vectors = [
+        (vid, vacancy_embedding_text(v.title, v.requirements, v.duties)) for vid, v, needed, _ in normalized if needed
+    ]
+    if need_vectors:
+        vectors = ml.bi_encoder.encode([text for _, text in need_vectors])
+        for (vid, _), vector in zip(need_vectors, vectors, strict=True):
+            analyses[vid]["embedding"] = list(vector)
+    need_requirements = [(vid, vacancy) for vid, vacancy, _, needed in normalized if needed]
+    if need_requirements:
+        requirements = ml.extractor.extract_many([vacancy for _, vacancy in need_requirements])
+        for (vid, _), reqs in zip(need_requirements, requirements, strict=True):
+            analyses[vid]["requirements"] = [{**asdict(r), "type": r.type.value} for r in reqs]
+    return analyses
 
 
 async def rebuild(container: Any, old: Any, pid: Any) -> Any:
@@ -40,10 +50,11 @@ async def rebuild(container: Any, old: Any, pid: Any) -> Any:
     )
     total = await db.pool.fetchval("SELECT count(*) FROM vacancy")
     await db.pool.execute("UPDATE pipeline_state SET phase='rebuild',total=$1,progress=0", total)
-    cursor = 0
+    cursor = progress = 0
     while True:
         rows = await db.pool.fetch(
-            """SELECT v.id,v.raw_payload,v.content_hash,v.model_version,
+            """SELECT v.id,v.content_hash,v.model_version,
+            CASE WHEN s.content_hash IS DISTINCT FROM v.content_hash THEN v.raw_payload END raw_payload,
             EXISTS(SELECT FROM vacancy_embedding e WHERE e.vacancy_id=v.id AND e.model_id=$2
                 AND e.content_hash=v.content_hash) has_vector,
             EXISTS(SELECT FROM vacancy_analysis a WHERE a.vacancy_id=v.id AND a.pipeline_id=$3
@@ -58,34 +69,63 @@ async def rebuild(container: Any, old: Any, pid: Any) -> Any:
         )
         if not rows:
             break
+        pending = []
+        hashes = {}
         for row in rows:
             need_bi = not row["has_vector"]
             legacy = row["model_version"] == ml.vacancy_model_version and old.get("ner") == ids.ner_id
             need_ner = not (row["analysed"] or legacy)
             if (need_bi or need_ner) and row["staged_hash"] != row["content_hash"]:
-                analysis = await ml.run(prepare, row["raw_payload"], ml, need_bi, need_ner)
-                async with db.pool.acquire() as conn, conn.transaction():
-                    await conn.execute(
-                        """INSERT INTO staged_vacancy(job_id,vacancy_id,content_hash,analysis)
-                        VALUES($1,$2,$3,$4) ON CONFLICT(job_id,vacancy_id) DO UPDATE
-                        SET content_hash=excluded.content_hash,analysis=excluded.analysis""",
-                        job,
-                        row["id"],
-                        row["content_hash"],
-                        analysis,
-                    )
-                    await conn.execute(
-                        "UPDATE processing_job SET cursor=$2,updated_at=now() WHERE id=$1", job, row["id"]
-                    )
-            cursor = row["id"]
-        await db.pool.execute(
-            "UPDATE pipeline_state SET progress=(SELECT count(*) FROM vacancy WHERE id<=$1),updated_at=now()", cursor
-        )
+                pending.append((row["id"], row["raw_payload"], need_bi, need_ner))
+                hashes[row["id"]] = row["content_hash"]
+        cursor = rows[-1]["id"]
+        if pending:
+            analyses = await ml.run(_prepare_batch, pending, ml)
+            async with db.pool.acquire() as conn, conn.transaction():
+                await conn.executemany(
+                    """INSERT INTO staged_vacancy(job_id,vacancy_id,content_hash,analysis)
+                    VALUES($1,$2,$3,$4) ON CONFLICT(job_id,vacancy_id) DO UPDATE
+                    SET content_hash=excluded.content_hash,analysis=excluded.analysis""",
+                    [(job, vid, hashes[vid], analysis) for vid, analysis in analyses.items()],
+                )
+                await conn.execute("UPDATE processing_job SET cursor=$2,updated_at=now() WHERE id=$1", job, cursor)
+        progress += len(rows)
+        await db.pool.execute("UPDATE pipeline_state SET progress=$1,updated_at=now()", progress)
     # Store new resume vectors and fragments before activation.
     resumes = await db.pool.fetch("SELECT id,text FROM resume WHERE status='ready'")
     for row in resumes:
         await container.resumes.stage_analysis(row["id"], row["text"])
     return job
+
+
+async def backfill_requirement_vectors(container: Any, job: str) -> None:
+    """Prepare vectors for staged and existing requirements before activating matching."""
+    db, repo = container.database, container.repos.vacancies
+    ner_id = container.repos.models._active.ner_id
+    rows = await db.pool.fetch(
+        """SELECT r.text FROM vacancy_requirement r WHERE r.extractor_model_id=$2
+        AND NOT EXISTS (
+            SELECT 1 FROM staged_vacancy s WHERE s.job_id=$1 AND s.vacancy_id=r.vacancy_id
+              AND s.analysis ? 'requirements'
+        )
+        UNION
+        SELECT r->>'text' FROM staged_vacancy s
+        CROSS JOIN LATERAL jsonb_array_elements(s.analysis->'requirements') AS r
+        WHERE s.job_id=$1""",
+        job,
+        ner_id,
+    )
+    missing = await repo.missing_requirement_vectors([row["text"] for row in rows])
+    if not missing:
+        return
+    await db.pool.execute(
+        "UPDATE pipeline_state SET phase='requirement_vectors',progress=0,total=$1,updated_at=now()", len(missing)
+    )
+    progress = 0
+    for batch in batched(missing, REQUIREMENT_BATCH_SIZE):
+        await store_requirement_batch(container.ml, repo, batch)
+        progress += len(batch)
+        await db.pool.execute("UPDATE pipeline_state SET progress=$1,updated_at=now()", progress)
 
 
 async def apply_staged(container: Any, job: Any, pid: Any) -> Any:
@@ -100,50 +140,47 @@ async def apply_staged(container: Any, job: Any, pid: Any) -> Any:
         )
         if changed:
             raise RuntimeError("Корпус изменился во время пересчёта; повторите запуск")
-        async for row in conn.cursor(
-            "SELECT vacancy_id,analysis FROM staged_vacancy WHERE job_id=$1 ORDER BY vacancy_id", job, prefetch=32
-        ):
-            vid, a = row["vacancy_id"], row["analysis"]
-            if "embedding" in a:
-                await conn.execute(
-                    """INSERT INTO vacancy_embedding(vacancy_id,model_id,dim,embedding,content_hash)
-                    VALUES($1,$2,$3,$4::text::halfvec,$5) ON CONFLICT(vacancy_id,model_id) DO UPDATE
-                    SET dim=excluded.dim,embedding=excluded.embedding,content_hash=excluded.content_hash""",
-                    vid,
-                    ids.bi_id,
-                    ids.bi_dim,
-                    vector_to_text(a["embedding"]),
-                    bytes.fromhex(a["hash"]),
-                )
-            if "requirements" in a:
-                await conn.execute(
-                    "DELETE FROM vacancy_requirement WHERE vacancy_id=$1 AND extractor_model_id=$2", vid, ids.ner_id
-                )
-                for r in a["requirements"]:
-                    await conn.execute(
-                        """INSERT INTO vacancy_requirement(vacancy_id,extractor_model_id,requirement_type,
-                        text,source_field,span_start,span_end,is_preferred) VALUES($1,$2,$3,$4,$5,$6,$7,$8)""",
-                        vid,
-                        ids.ner_id,
-                        r["type"],
-                        r["text"],
-                        r["source_field"],
-                        r["span_start"],
-                        r["span_end"],
-                        r["is_preferred"],
-                    )
-            await conn.execute(
-                "UPDATE vacancy SET requirements=$2,duties=$3,content_hash=$4 WHERE id=$1",
-                vid,
-                a["requirements_text"],
-                a["duties_text"],
-                bytes.fromhex(a["hash"]),
-            )
-        await conn.execute("UPDATE vacancy SET model_version=$1", ml.vacancy_model_version)
+        await conn.execute(
+            """INSERT INTO vacancy_embedding(vacancy_id,model_id,dim,embedding,content_hash)
+            SELECT vacancy_id,$2,$3,(analysis->>'embedding')::halfvec,decode(analysis->>'hash','hex')
+            FROM staged_vacancy WHERE job_id=$1 AND analysis ? 'embedding'
+            ON CONFLICT(vacancy_id,model_id) DO UPDATE
+            SET dim=excluded.dim,embedding=excluded.embedding,content_hash=excluded.content_hash""",
+            job,
+            ids.bi_id,
+            ids.bi_dim,
+        )
+        await conn.execute(
+            """DELETE FROM vacancy_requirement r USING staged_vacancy s
+            WHERE s.job_id=$1 AND s.analysis ? 'requirements'
+              AND r.vacancy_id=s.vacancy_id AND r.extractor_model_id=$2""",
+            job,
+            ids.ner_id,
+        )
+        await conn.execute(
+            """INSERT INTO vacancy_requirement(vacancy_id,extractor_model_id,requirement_type,
+            text,source_field,span_start,span_end,is_preferred)
+            SELECT s.vacancy_id,$2,r.type,r.text,r.source_field,r.span_start,r.span_end,r.is_preferred
+            FROM staged_vacancy s CROSS JOIN LATERAL jsonb_to_recordset(s.analysis->'requirements')
+              AS r(type text,text text,source_field text,span_start int,span_end int,is_preferred boolean)
+            WHERE s.job_id=$1""",
+            job,
+            ids.ner_id,
+        )
+        await conn.execute(
+            """UPDATE vacancy v SET requirements=s.analysis->>'requirements_text',duties=s.analysis->>'duties_text',
+            content_hash=decode(s.analysis->>'hash','hex')
+            FROM staged_vacancy s WHERE s.job_id=$1 AND v.id=s.vacancy_id""",
+            job,
+        )
+        await conn.execute(
+            "UPDATE vacancy SET model_version=$1 WHERE model_version IS DISTINCT FROM $1", ml.vacancy_model_version
+        )
         await conn.execute(
             """INSERT INTO vacancy_analysis(vacancy_id,pipeline_id,content_hash,ner_id,bi_id)
             SELECT id,$1,content_hash,$2,$3 FROM vacancy ON CONFLICT(vacancy_id,pipeline_id) DO UPDATE
-            SET content_hash=excluded.content_hash""",
+            SET content_hash=excluded.content_hash
+            WHERE vacancy_analysis.content_hash IS DISTINCT FROM excluded.content_hash""",
             ml.vacancy_model_version,
             ids.ner_id,
             ids.bi_id,

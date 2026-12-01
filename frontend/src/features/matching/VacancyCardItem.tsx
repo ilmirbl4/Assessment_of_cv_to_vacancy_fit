@@ -26,7 +26,8 @@ export function VacancyCardItem({ vacancy, page }: { vacancy: VacancyCard; page:
         </h3>
         <p className="mt-1 font-medium">{formatSalary(vacancy.salary_from, vacancy.salary_to)}</p>
         <p className="mt-1 text-sm text-text-muted">
-          <span data-user-content>{vacancy.employer_name}</span> · Опубликовано {formatDate(vacancy.published_at)}
+          <span data-user-content>{vacancy.employer_name}</span> · <span data-user-content>{vacancy.region_name}</span> ·
+          Опубликовано {formatDate(vacancy.published_at)}
         </p>
       </div>
       <MatchBadge percent={vacancy.match_percent} />

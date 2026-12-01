@@ -78,7 +78,7 @@ export const minSalarySchema = z
 
 /** Схема формы фильтров подбора. */
 export const filtersSchema = z.object({
-  region_code: z.string(),
+  region_codes: z.array(z.string()),
   min_salary: minSalarySchema,
   only_with_salary: z.boolean(),
   employment_type: z.string(),
@@ -89,7 +89,7 @@ export type FiltersFormValues = z.infer<typeof filtersSchema>;
 
 /** Пустые значения формы фильтров. */
 export const emptyFilters: FiltersFormValues = {
-  region_code: '',
+  region_codes: [],
   min_salary: '',
   only_with_salary: false,
   employment_type: '',
@@ -104,7 +104,8 @@ export const emptyFilters: FiltersFormValues = {
 export function toMatchFilters(values: FiltersFormValues): MatchFilters {
   const salary = values.min_salary.trim();
   return {
-    region_code: values.region_code || null,
+    region_code: values.region_codes.length === 1 ? values.region_codes[0] : null,
+    region_codes: values.region_codes,
     min_salary: salary === '' ? null : Number(salary),
     only_with_salary: values.only_with_salary,
     employment_type: values.employment_type || null,
@@ -119,7 +120,7 @@ export function toMatchFilters(values: FiltersFormValues): MatchFilters {
  */
 export function fromMatchFilters(filters: MatchFilters): FiltersFormValues {
   return {
-    region_code: filters.region_code ?? '',
+    region_codes: filters.region_codes?.length ? filters.region_codes : (filters.region_code ? [filters.region_code] : []),
     min_salary: filters.min_salary === null ? '' : String(filters.min_salary),
     only_with_salary: filters.only_with_salary,
     employment_type: filters.employment_type ?? '',

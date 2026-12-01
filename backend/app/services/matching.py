@@ -8,10 +8,11 @@ import math
 import time
 import uuid
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
 
-from app.config import MAX_PAGE, MAX_RESULTS, PAGE_SIZE, Settings
+from app.collector.normalizer import build_source_fields
+from app.config import MAX_PAGE, MAX_RERANK_CANDIDATES, MAX_RESULTS, PAGE_SIZE, Settings
 from app.domain.clock import Clock
 from app.domain.models import (
     Favorite,
@@ -26,13 +27,11 @@ from app.domain.models import (
     User,
     Vacancy,
 )
-from app.ml.artifacts import fingerprint
 from app.ml.factory import MlComponents, pipeline_id
 from app.ml.matcher import MatcherConfig, RequirementMatcher
-from app.reference import EMPLOYMENT, EXPERIENCE, SCHEDULES, regions
+from app.reference import EMPLOYMENT, EXPERIENCE, SCHEDULES
 from app.repositories.errors import AlreadyExistsError
 from app.repositories.factory import Repositories
-from app.repositories.postgres._mapping import vector_from_text, vector_to_text
 from app.services import errors
 from app.services.match_cache import restore, serialize
 from app.services.resume import analyse_resume
@@ -63,15 +62,17 @@ class VacancyDetailData:
     verdicts: tuple[RequirementVerdict, ...]
 
 
-def validate_filters(filters: MatchFilters) -> None:
+def validate_filters(filters: MatchFilters, available_regions: set[str]) -> None:
     """Проверяет коды справочников и зарплату.
 
     Raises:
         ValidationFailed: неизвестный код справочника или зарплата вне диапазона.
     """
     fields: dict[str, str] = {}
+    if set(filters.selected_regions) - available_regions:
+        field = "region_codes" if filters.region_codes else "region_code"
+        fields[field] = "Выберите значение из списка"
     pairs = (
-        ("region_code", filters.region_code, {o.code for o in regions()}),
         ("employment_type", filters.employment_type, {o.code for o in EMPLOYMENT}),
         ("schedule", filters.schedule, {o.code for o in SCHEDULES}),
         ("experience", filters.experience, {o.code for o in EXPERIENCE}),
@@ -147,18 +148,20 @@ class MatchingService:
 
     async def start(self, user: User, filters: MatchFilters) -> MatchPageData:
         """Выполняет подбор и возвращает первую страницу."""
-        validate_filters(filters)
+        region_options = await self._repos.vacancies.list_regions() if filters.selected_regions else []
+        validate_filters(filters, {option.code for option in region_options})
         async with self._locks[user.id]:
             resume = await self._refresh_resume(await self._ready_resume(user))
             started = time.perf_counter()
-            top_n = self._settings.match_rerank_top_n
+            top_n = min(self._settings.match_rerank_top_n, MAX_RERANK_CANDIDATES)
             if resume.embedding is None:
                 raise errors.ResumeFailedError
             candidates = await self._repos.vacancies.search_candidates(resume.embedding, filters, top_n)
             vacancies = await self._repos.vacancies.get_many([c.id for c in candidates])
             ordered = [vacancies[c.id] for c in candidates if c.id in vacancies]
             scores = {c.id: c.score for c in candidates}
-            results = await self._rank_cached(ordered, resume, scores)
+            ranked = await self._rank_cached(ordered, resume, scores)
+            results = tuple(result for result in ranked if result.match_percent > 0)
             now = self._clock.now()
             run = MatchRun(str(uuid.uuid4()), user.id, resume.id, now, filters, results, top_n)
             await self._repos.match_runs.save_current(run)
@@ -167,7 +170,7 @@ class MatchingService:
             db = self._repos.match_runs._db
             await db.pool.execute("UPDATE matching_event SET pipeline_id=$2 WHERE run_id=$1", run.id, self._pipeline_id)
             # One deterministic pair per run avoids treating all correlated pairs as independent samples.
-            verdicts = [v for r in results for v in r.verdicts]
+            verdicts = [v for r in ranked for v in r.verdicts]
             if verdicts:
                 import hashlib
 
@@ -180,7 +183,9 @@ class MatchingService:
                 )
         return await self._page(run, 1)
 
-    async def _rank_cached(self, vacancies: Any, resume: Any, scores: Any) -> Any:
+    async def _rank_cached(
+        self, vacancies: Sequence[Vacancy], resume: Resume, scores: Mapping[str, float]
+    ) -> tuple[MatchResult, ...]:
         db = self._repos.match_runs._db
         cached = {
             r["source_id"]: r
@@ -195,65 +200,39 @@ class MatchingService:
         }
         missing = [v for v in vacancies if v.id not in cached or bytes(cached[v.id]["content_hash"]) != v.content_hash]
         prepared = {}
-        if missing:
+        if missing and resume.phrases:
             fragments = await db.pool.fetchval(
                 "SELECT fragments FROM resume_analysis WHERE resume_id=$1 AND pipeline_id=$2",
                 resume.id,
                 self._ml.resume_model_version,
             )
             prepared.update({f["text"]: f["embedding"] for f in (fragments or [])})
-            texts = list(dict.fromkeys(r.text for v in missing for r in v.requirements))
-            hashes = {fingerprint(t): t for t in texts}
-            bi_id = self._repos.models._active.bi_id
-            saved = await db.pool.fetch(
-                """SELECT text_hash,embedding::text vector FROM requirement_embedding
-                WHERE model_id=$1 AND text_hash=ANY($2::text[])""",
-                bi_id,
-                list(hashes),
-            )
-            prepared.update({hashes[r["text_hash"]]: vector_from_text(r["vector"]) for r in saved})
-            new_texts = [text for text in texts if text not in prepared]
-            if new_texts:
-                vectors = await self._ml.run(self._ml.bi_encoder.encode, new_texts)
-                async with db.pool.acquire() as conn, conn.transaction():
-                    for text, vector in zip(new_texts, vectors, strict=True):
-                        prepared[text] = vector
-                        await conn.execute(
-                            """INSERT INTO requirement_embedding(text_hash,model_id,dim,embedding)
-                            VALUES($1,$2,$3,$4::text::halfvec) ON CONFLICT DO NOTHING""",
-                            fingerprint(text),
-                            bi_id,
-                            self._ml.bi_encoder.dim,
-                            vector_to_text(vector),
-                        )
+            texts = {r.text for v in missing for r in v.requirements}
+            vectors = await self._repos.vacancies.get_requirement_vectors(texts)
+            if len(vectors) != len(texts):
+                raise RuntimeError("Не подготовлены векторы требований вакансий")
+            prepared.update(vectors)
         computed = (
             await self._ml.run(self._matcher.match, [(v.id, v.requirements) for v in missing], resume.phrases, prepared)
             if missing
             else []
         )
-        for vacancy, result in zip(missing, computed, strict=False):
-            await db.pool.execute(
+        if computed:
+            await db.pool.executemany(
                 """INSERT INTO match_cache(resume_id,vacancy_id,pipeline_id,content_hash,result)
                 SELECT r.id,v.id,$3,$4,$5 FROM resume r,vacancy v
                 WHERE r.id=$1 AND v.source_id=$2 AND v.content_hash=$4
                 ON CONFLICT(resume_id,vacancy_id,pipeline_id)
                 DO UPDATE SET content_hash=excluded.content_hash,result=excluded.result""",
-                resume.id,
-                vacancy.id,
-                self._pipeline_id,
-                vacancy.content_hash,
-                serialize(result),
+                [
+                    (resume.id, vacancy.id, self._pipeline_id, vacancy.content_hash, serialize(result))
+                    for vacancy, result in zip(missing, computed, strict=True)
+                ],
             )
         results = [restore(v, cached[v.id]["result"]) for v in vacancies if v not in missing] + computed
         dates = {v.id: v.published_at.toordinal() for v in vacancies}
         results.sort(key=lambda r: (-r.match_percent, -dates[r.vacancy_id], r.vacancy_id))
         return tuple(replace(r, retrieval_score=scores.get(r.vacancy_id, 0)) for r in results[:MAX_RESULTS])
-
-    def _rank(self, vacancies: list[Vacancy], resume: Resume, scores: dict[str, float]) -> tuple[MatchResult, ...]:
-        dates = {v.id: v.published_at.toordinal() for v in vacancies}
-        results = self._matcher.match([(v.id, v.requirements) for v in vacancies], resume.phrases)
-        results.sort(key=lambda r: (-r.match_percent, -dates[r.vacancy_id], r.vacancy_id))
-        return tuple(replace(r, retrieval_score=scores.get(r.vacancy_id, 0.0)) for r in results[:MAX_RESULTS])
 
     async def current(self, user: User, page: int) -> MatchPageData:
         """Страница текущего подбора.
@@ -267,6 +246,8 @@ class MatchingService:
         return await self._page(run, page)
 
     async def _page(self, run: MatchRun, page: int) -> MatchPageData:
+        # Older saved runs can still contain zero-coverage vacancies.
+        run = replace(run, results=tuple(result for result in run.results if result.match_percent > 0))
         total = len(run.results)
         total_pages = math.ceil(total / PAGE_SIZE)
         safe = min(max(page, 1), max(total_pages, 1))
@@ -285,9 +266,14 @@ class MatchingService:
         """
         if not is_valid_vacancy_id(vacancy_id):
             raise errors.VacancyNotFoundError
-        vacancy = await self._repos.vacancies.get(vacancy_id)
+        vacancy = await self._repos.vacancies.get(vacancy_id, include_raw=True)
         if vacancy is None:
             raise errors.VacancyNotFoundError
+        source_fields = {f.label: f for f in build_source_fields(vacancy.raw, self._settings.app_timezone)}
+        for f in vacancy.source_fields:
+            if f.value.strip():
+                source_fields.setdefault(f.label, f)
+        vacancy = replace(vacancy, source_fields=tuple(source_fields.values()))
         favorite = await self._repos.favorites.exists(user.id, vacancy_id)
         resume = await self._repos.resumes.get(user.id)
         if resume is None or resume.status != ResumeStatus.READY:

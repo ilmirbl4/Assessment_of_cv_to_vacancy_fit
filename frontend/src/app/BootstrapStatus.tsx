@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 interface Status { phase: string; matching_ready: boolean; progress?: number; total?: number; error?: string | null }
-const labels: Record<string, string> = { database: 'Подключение к базе', models: 'Проверка моделей', checking: 'Проверка данных', rebuild: 'Пересчёт', initial: 'Первоначальная загрузка', reference: 'Подготовка эталона', failed: 'Ошибка подготовки' };
+const labels: Record<string, string> = { database: 'Подключение к базе', models: 'Проверка моделей', checking: 'Проверка данных', rebuild: 'Пересчёт', initial: 'Первоначальная загрузка', requirement_vectors: 'Расчёт векторов требований', reference: 'Подготовка эталона', failed: 'Ошибка подготовки' };
 
 /** Readiness is separate from liveness: the UI stays available during long imports. */
 export function BootstrapStatus() {

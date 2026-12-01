@@ -1,0 +1,51 @@
+> frontend@0.0.0 verify
+> npm run typecheck && npm run lint && npm run build
+
+
+> frontend@0.0.0 typecheck
+> tsc -b
+
+
+> frontend@0.0.0 lint
+> eslint . --max-warnings=0
+
+
+> frontend@0.0.0 build
+> tsc -b && vite build && rm -f dist/mockServiceWorker.js
+
+vite v8.3.4 building client environment for production...
+transforming...
+✓ 2912 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                              0.89 kB │ gzip:   0.43 kB
+dist/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2     10.25 kB
+dist/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2      11.23 kB
+dist/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2       18.74 kB
+dist/assets/inter-greek-wght-normal-CkhJZR-_.woff2          18.99 kB
+dist/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2   25.96 kB
+dist/assets/inter-latin-wght-normal-Dx4kXJAl.woff2          48.25 kB
+dist/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2      85.06 kB
+dist/assets/index-BEOx72mS.css                              26.43 kB │ gzip:   6.42 kB
+dist/assets/rolldown-runtime-hePW80VL.js                     0.71 kB │ gzip:   0.42 kB
+dist/assets/api-mMb2pnPn.js                                  1.39 kB │ gzip:   0.71 kB
+dist/assets/AdminLayout-BwsObzqF.js                          1.40 kB │ gzip:   0.73 kB
+dist/assets/endpoints-rOiv42d-.js                            3.29 kB │ gzip:   1.58 kB
+dist/assets/SpeedPage-CawZqx5X.js                            3.53 kB │ gzip:   1.32 kB
+dist/assets/CollectionPage-B2rGf7zB.js                       4.22 kB │ gzip:   1.70 kB
+dist/assets/DriftPage-BWlQgCep.js                           20.68 kB │ gzip:   5.80 kB
+dist/assets/LineChart-Dvh79_vQ.js                           21.02 kB │ gzip:   6.43 kB
+dist/assets/index-DzlPy1GG.js                               65.48 kB │ gzip:  18.03 kB
+dist/assets/vendor-ui-BgoT65ZD.js                          104.53 kB │ gzip:  36.15 kB
+dist/assets/vendor-data-BNbFa6QR.js                        154.01 kB │ gzip:  45.90 kB
+dist/assets/vendor-react-D7HOADvq.js                       312.66 kB │ gzip:  98.79 kB
+dist/assets/ChartCard-DD_3bvT0.js                          373.53 kB │ gzip: 107.77 kB
+
+✓ built in 42.56s
+[PLUGIN_TIMINGS] JavaScript callbacks ran for 13.0s of this 42.5s build (31%).
+The slowest callbacks, timed inside each callback (the wait before a callback starts is excluded, the time it awaits is included):
+  - plugin @tailwindcss/vite:generate:build transform (22%, 9.2s, 1 call)
+  - plugin vite:css transform (6%, 2.7s, 1 call)
+Additional callback time came from callbacks under 1s.
+See https://rolldown.rs/reference/InputOptions.checks#bundlertimings for more details.
+exit=0

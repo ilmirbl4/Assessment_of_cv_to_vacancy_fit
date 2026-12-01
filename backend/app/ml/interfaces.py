@@ -17,6 +17,10 @@ class RequirementExtractor(Protocol):
         """Возвращает требования вакансии со спанами в нормализованном поле."""
         ...
 
+    def extract_many(self, vacancies: Sequence[NormalizedVacancy]) -> list[list[VacancyRequirement]]:
+        """Возвращает требования в порядке вакансий."""
+        ...
+
 
 class ResumeSegmenter(Protocol):
     """Разбивает текст резюме на фрагменты для сопоставления с требованиями."""

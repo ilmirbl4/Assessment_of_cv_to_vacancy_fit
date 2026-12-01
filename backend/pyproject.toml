@@ -12,6 +12,7 @@ convention = "google"
 [tool.ruff.lint.per-file-ignores]
 "scripts/**" = ["D", "S", "T20"]
 "contract/**" = ["D"]
+"tests/**" = ["D", "N802", "S101", "S603", "S607"]
 
 [tool.mypy]
 strict = true
@@ -21,3 +22,14 @@ files = ["app"]
 [[tool.mypy.overrides]]
 module = ["sklearn", "sklearn.*", "scipy", "scipy.*", "docx", "docx.*", "pypdf", "pypdf.*", "sentence_transformers", "sentence_transformers.*", "torch", "razdel", "asyncpg", "asyncpg.*"]
 ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+junit_family = "xunit1"
+markers = [
+    "unit: model-independent checks without external services",
+    "integration: FastAPI and disposable PostgreSQL with pgvector",
+    "browser: real Selenium WebDriver",
+    "real_ml: offline production models",
+    "load: optional latency diagnostic in real browsers",
+]

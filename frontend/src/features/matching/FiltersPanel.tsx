@@ -2,12 +2,12 @@ import { Controller, type UseFormReturn } from 'react-hook-form';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Checkbox } from '../../components/ui/Checkbox';
-import { Combobox } from '../../components/ui/Combobox';
 import { Field } from '../../components/ui/Field';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
 import type { Dictionaries, Option } from '../../api/types';
 import type { FiltersFormValues } from '../../lib/validation';
+import { RegionFilter } from './RegionFilter';
 
 function Options({ items }: { items: Option[] }) {
   return (
@@ -40,17 +40,16 @@ export function FiltersPanel({ form, dictionaries, loading, onSubmit, onReset }:
       <form noValidate onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
         <fieldset className="flex flex-col gap-4">
           <legend className="sr-only">Параметры подбора</legend>
-          <Field label="Регион">
+          <Field label="Регионы" error={formState.errors.region_codes?.message}>
             {(p) => (
               <Controller
                 control={control}
-                name="region_code"
+                name="region_codes"
                 render={({ field }) => (
-                  <Combobox
+                  <RegionFilter
                     options={dictionaries?.regions ?? []}
                     value={field.value}
                     onChange={field.onChange}
-                    allLabel="Все регионы"
                     {...p}
                   />
                 )}

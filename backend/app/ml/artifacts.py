@@ -17,27 +17,32 @@ def fingerprint(value: Any) -> str:
     ).hexdigest()
 
 
-def artifact_files(path: str) -> dict[str, str]:
+def artifact_files(path: str, *, onnx_file: str | None = None) -> dict[str, str]:
     """Hash runtime files; exclude docs, caches and training checkpoints."""
     root = Path(path)
-    if not (root / "config.json").is_file() or not list(root.glob("*.safetensors")):
-        raise ValueError(f"Нет экспорта модели в {root}: нужны config.json и *.safetensors. См. models/README.md")
+    weights = {root / onnx_file} if onnx_file else set(root.glob("*.safetensors"))
+    if not (root / "config.json").is_file() or not weights or not all(file.is_file() for file in weights):
+        expected = onnx_file or "*.safetensors"
+        raise ValueError(f"Нет экспорта модели в {root}: нужны config.json и {expected}. См. models/README.md")
+    suffixes = {".json", ".txt", ".model"} if onnx_file else {".json", ".safetensors", ".txt", ".model"}
     result = {}
     for file in sorted(root.rglob("*")):
         relative = file.relative_to(root)
         if (
             file.is_file()
             and not any(part.startswith((".", "checkpoint")) for part in relative.parts)
-            and file.suffix in {".json", ".safetensors", ".txt", ".model"}
+            and (file in weights or file.suffix in suffixes)
         ):
             with file.open("rb") as stream:
                 result[relative.as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
     return result
 
 
-def identity(stage: str, path: str, inference: dict[str, int], manifest_path: str) -> tuple[str, dict[str, Any]]:
+def identity(
+    stage: str, path: str, inference: dict[str, int], manifest_path: str, *, onnx_file: str | None = None
+) -> tuple[str, dict[str, Any]]:
     """Verify delivery manifest and retain legacy IDs only for the proven contract."""
-    files = artifact_files(path)
+    files = artifact_files(path, onnx_file=onnx_file)
     manifest = Path(manifest_path)
     if not manifest.is_file():
         raise ValueError("Отсутствует models/manifest.json; подготовьте проверенный пакет артефактов")

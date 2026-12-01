@@ -7,7 +7,7 @@ import contextlib
 import logging
 from typing import Any
 
-from app.bootstrap.rebuild import apply_staged, rebuild
+from app.bootstrap.rebuild import apply_staged, backfill_requirement_vectors, rebuild
 from app.container import build_container
 from app.db.migrate import migrate, require_migrated
 from app.ml.factory import model_specs
@@ -67,7 +67,8 @@ async def bootstrap(app: Any, database: Any, settings: Any, **overrides: Any) ->
                     initialized = await database.pool.fetchval("SELECT initial_complete FROM pipeline_state")
                     if not initialized:
                         raise RuntimeError("Первоначальный импорт не подтвердил готовность корпуса")
-                await container.monitoring.prepare_reference()
+                await backfill_requirement_vectors(container, job)
+                await container.monitoring.prepare_reference(job)
                 await apply_staged(container, job, container.pipeline_id)
                 await container.resumes.recover_stuck()
                 app.state.bootstrap.update(phase="ready", matching_ready=True, error=None)

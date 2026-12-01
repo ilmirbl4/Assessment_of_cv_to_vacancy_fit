@@ -30,7 +30,9 @@ def main():
         if args.refresh_manifest:
             from app.ml.artifacts import artifact_files
 
-            entry["files"] = artifact_files(str(folder))
+            entry["files"] = artifact_files(str(folder)) | {
+                relative: digest(folder / relative) for relative in entry["files"] if relative.endswith(".onnx")
+            }
             entry["origin"] = "operator supplied export"
             entry["revision"] = None
             continue

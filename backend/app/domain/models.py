@@ -266,6 +266,14 @@ class MatchFilters:
     employment_type: str | None = None
     schedule: str | None = None
     experience: str | None = None
+    region_codes: tuple[str, ...] = ()
+
+    @property
+    def selected_regions(self) -> tuple[str, ...]:
+        """Возвращает выбранные регионы, в том числе из сохранённых одиночных фильтров."""
+        if self.region_codes:
+            return tuple(self.region_codes)
+        return (self.region_code,) if self.region_code is not None else ()
 
 
 @dataclass(frozen=True, slots=True)

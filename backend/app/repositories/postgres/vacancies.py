@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -25,7 +25,9 @@ from app.domain.models import (
     VacancyCandidate,
     VacancyRequirement,
 )
-from app.repositories.postgres._mapping import NO_REGION, sanitize, sql_template, vector_to_text
+from app.ml.artifacts import fingerprint
+from app.reference import Option, normalize_label
+from app.repositories.postgres._mapping import NO_REGION, sanitize, sql_template, vector_from_text, vector_to_text
 from app.repositories.postgres.registry import ActiveModels
 
 log = logging.getLogger("app.repositories.postgres.vacancies")
@@ -109,12 +111,12 @@ class PgVacancyRepository:
 
     # ---------- чтение ----------
 
-    async def get(self, vacancy_id: str) -> Vacancy | None:
+    async def get(self, vacancy_id: str, *, include_raw: bool = False) -> Vacancy | None:
         """Возвращает вакансию по идентификатору источника."""
-        return (await self.get_many([vacancy_id])).get(vacancy_id)
+        return (await self.get_many([vacancy_id], include_raw=include_raw)).get(vacancy_id)
 
-    async def get_many(self, ids: Collection[str]) -> dict[str, Vacancy]:
-        """Возвращает найденные вакансии; ``raw`` не загружается."""
+    async def get_many(self, ids: Collection[str], *, include_raw: bool = False) -> dict[str, Vacancy]:
+        """Возвращает найденные вакансии; исходная запись нужна для подробного просмотра."""
         if not ids:
             return {}
         async with self._db.pool.acquire() as conn:
@@ -124,12 +126,13 @@ class PgVacancyRepository:
                 "v.model_version, v.source_modified_at, v.is_active, v.first_seen_at, v.updated_at, v.closed_at, "
                 "v.requirements, v.duties, v.qualification, v.education::text AS education, v.experience_years, "
                 "v.content_hash, c.name AS company_name, c.source_code, c.inn, c.ogrn, c.kpp, c.site_url, "
-                "r.name AS region_name, pc.name AS category "
+                "r.name AS region_name, pc.name AS category, CASE WHEN $2 THEN v.raw_payload END AS raw_payload "
                 "FROM vacancy v JOIN company c ON c.id = v.company_id "
                 "LEFT JOIN region r ON r.code = v.region_code "
                 "LEFT JOIN profession_category pc ON pc.id = v.category_id "
                 "WHERE v.source_id = ANY($1::text[])",
                 list(ids),
+                include_raw,
             )
             reqs = await conn.fetch(
                 "SELECT vacancy_id, requirement_type, text, source_field, span_start, span_end, is_preferred "
@@ -151,6 +154,16 @@ class PgVacancyRepository:
                 )
             )
         return {r["source_id"]: self._vacancy(r, tuple(by_vacancy.get(r["id"], ()))) for r in rows}
+
+    async def list_regions(self) -> list[Option]:
+        """Возвращает регионы с активными вакансиями."""
+        rows = await self._db.pool.fetch(
+            "SELECT r.code, r.name FROM region r "
+            "WHERE EXISTS (SELECT 1 FROM vacancy v WHERE v.region_code = r.code AND v.is_active)"
+        )
+        return sorted(
+            (Option(r["code"], r["name"]) for r in rows), key=lambda option: (normalize_label(option.name), option.code)
+        )
 
     @staticmethod
     def _vacancy(row: asyncpg.Record, requirements: tuple[VacancyRequirement, ...]) -> Vacancy:
@@ -184,6 +197,7 @@ class PgVacancyRepository:
             first_seen_at=row["first_seen_at"],
             updated_at=row["updated_at"],
             deactivated_at=row["closed_at"],
+            raw=row["raw_payload"] or {},
             requirements_section=row["requirements"] or "",
             duties_section=row["duties"] or "",
             qualification=row["qualification"],
@@ -203,8 +217,8 @@ class PgVacancyRepository:
             args.append(value)
             return f"${len(args)}"
 
-        if filters.region_code is not None:
-            conditions.append(f"v.region_code = {param(filters.region_code)}")
+        if codes := filters.selected_regions:
+            conditions.append(f"v.region_code = ANY({param(list(codes))}::varchar[])")
         if filters.employment_type is not None:
             conditions.append(f"v.employment_code = {param(filters.employment_type)}")
         if filters.schedule is not None:
@@ -254,6 +268,43 @@ class PgVacancyRepository:
             r["source_id"]: IngestState(r["source_modified_at"], bytes(r["content_hash"]), r["is_active"], r["fresh"])
             for r in rows
         }
+
+    async def missing_requirement_vectors(self, texts: Collection[str]) -> list[str]:
+        """Возвращает требования, для которых ещё нет вектора текущей модели."""
+        if not texts:
+            return []
+        by_hash = {fingerprint(text): text for text in texts}
+        rows = await self._db.pool.fetch(
+            "SELECT text_hash FROM requirement_embedding WHERE model_id=$1 AND text_hash=ANY($2::text[])",
+            self._active.bi_id,
+            list(by_hash),
+        )
+        existing = {row["text_hash"] for row in rows}
+        return [text for key, text in by_hash.items() if key not in existing]
+
+    async def get_requirement_vectors(self, texts: Collection[str]) -> dict[str, Embedding]:
+        """Читает готовые векторы NER-требований для текущей модели."""
+        if not texts:
+            return {}
+        by_hash = {fingerprint(text): text for text in texts}
+        rows = await self._db.pool.fetch(
+            "SELECT text_hash,embedding::text AS vector FROM requirement_embedding "
+            "WHERE model_id=$1 AND text_hash=ANY($2::text[])",
+            self._active.bi_id,
+            list(by_hash),
+        )
+        return {by_hash[row["text_hash"]]: vector_from_text(row["vector"]) for row in rows}
+
+    async def save_requirement_vectors(self, vectors: Mapping[str, Embedding]) -> None:
+        """Записывает общий кэш по тексту и версии би-энкодера."""
+        await self._db.pool.executemany(
+            """INSERT INTO requirement_embedding(text_hash,model_id,dim,embedding)
+            VALUES($1,$2,$3,$4::text::halfvec) ON CONFLICT DO NOTHING""",
+            [
+                (fingerprint(text), self._active.bi_id, self._active.bi_dim, vector_to_text(vector))
+                for text, vector in sorted(vectors.items())
+            ],
+        )
 
     # ---------- запись ----------
 

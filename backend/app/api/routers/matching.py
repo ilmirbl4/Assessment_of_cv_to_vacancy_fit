@@ -8,9 +8,9 @@ from fastapi import APIRouter, Query, Response
 
 from app.api.deps import ContainerDep, Seeker
 from app.api.routers.common import errors
-from app.config import MAX_PAGE, PAGE_SIZE
+from app.config import MAX_PAGE, MAX_RERANK_CANDIDATES, PAGE_SIZE
 from app.domain.models import MatchFilters as DomainFilters
-from app.reference import EMPLOYMENT, EXPERIENCE, SCHEDULES, regions
+from app.reference import EMPLOYMENT, EXPERIENCE, SCHEDULES
 from app.schemas.models import (
     REQUIREMENT_STATUS,
     Dictionaries,
@@ -53,11 +53,11 @@ def _page_out(data: MatchPageData, timezone: str) -> MatchPage:
     summary="Справочники фильтров",
     description="Регионы, типы занятости, графики работы и требуемый опыт.",
 )
-async def dictionaries(response: Response) -> Dictionaries:
+async def dictionaries(response: Response, container: ContainerDep) -> Dictionaries:
     """Справочники фильтров."""
-    response.headers["Cache-Control"] = "public, max-age=3600"
+    response.headers["Cache-Control"] = "no-store"
     return Dictionaries(
-        regions=[Option(code=o.code, name=o.name) for o in regions()],
+        regions=[Option(code=o.code, name=o.name) for o in await container.repos.vacancies.list_regions()],
         employment_types=[Option(code=o.code, name=o.name) for o in EMPLOYMENT],
         schedules=[Option(code=o.code, name=o.name) for o in SCHEDULES],
         experience=[Option(code=o.code, name=o.name) for o in EXPERIENCE],
@@ -69,14 +69,20 @@ async def dictionaries(response: Response) -> Dictionaries:
     status_code=201,
     response_model=MatchPage,
     summary="Запуск подбора",
-    description="Подбирает до 100 вакансий под резюме и фильтры; возвращает первую страницу.",
+    description=f"Подбирает до {MAX_RERANK_CANDIDATES} вакансий под резюме и фильтры. Возвращает первую страницу.",
     responses=errors(401, 403, 409, 422),
 )
 async def start_matching(body: MatchRunRequest, user: Seeker, container: ContainerDep) -> MatchPage:
     """Запуск подбора."""
     f = body.filters
     filters = DomainFilters(
-        f.region_code, f.min_salary, f.only_with_salary, f.employment_type, f.schedule, f.experience
+        region_code=f.region_code,
+        min_salary=f.min_salary,
+        only_with_salary=f.only_with_salary,
+        employment_type=f.employment_type,
+        schedule=f.schedule,
+        experience=f.experience,
+        region_codes=tuple(dict.fromkeys(f.region_codes)),
     )
     data = await container.matching.start(user, filters)
     return _page_out(data, container.settings.app_timezone)
