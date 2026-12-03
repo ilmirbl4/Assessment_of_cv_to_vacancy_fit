@@ -1,9 +1,12 @@
 """Model-independent structural and functional checks."""
 
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 
 import httpx
 import pytest
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject
 
 from app.collector.client import ApiClient, NonJsonError, PageFailedError, WindowExceededError, check_window
 from app.collector.normalizer import InvalidVacancyError, normalize
@@ -30,6 +33,25 @@ pytestmark = pytest.mark.unit
 )
 def test_extract_documents(content, extract, expected):
     assert normalize_text(extract(content)) == expected
+
+
+def test_extract_pdf_reassembles_positioned_words():
+    lines = ["Developed Python services.", "Maintained automated tests."]
+    writer = PdfWriter(BytesIO(pdf()))
+    operations = []
+    for row, line in enumerate(lines):
+        x = 20
+        for column, word in enumerate(line.split()):
+            y = 740 - row * 32 - (column % 2) * 9
+            operations.append(f"BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({word}) Tj ET")
+            x += 6 * (len(word) + 1)
+    stream = DecodedStreamObject()
+    stream.set_data("\n".join(operations).encode("ascii"))
+    writer.pages[0].replace_contents(stream)
+    content = BytesIO()
+    writer.write(content)
+
+    assert normalize_text(extract_pdf(content.getvalue())).split("\n\n") == lines
 
 
 def test_DOC_04_fragments_preserve_source_spans():

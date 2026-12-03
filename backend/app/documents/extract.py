@@ -5,11 +5,12 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+from collections import Counter
 
 from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
 
 from app.services import errors
 
@@ -65,6 +66,25 @@ def normalize_text(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+def _extract_pdf_page(page: PageObject) -> str:
+    text = page.extract_text() or ""
+    lines = [line.split(maxsplit=1) for line in text.splitlines() if line.strip()]
+    if 2 * sum(len(words) == 1 for words in lines) <= len(lines):
+        return text
+
+    # Некоторые PDF хранят каждое слово отдельным блоком. Собираем строки по координатам.
+    try:
+        layout = page.extract_text(extraction_mode="layout") or ""
+    except Exception:
+        return text
+
+    # Режим layout может пропустить повёрнутый текст. Проверяем, что все символы сохранились.
+    layout_line_count = sum(bool(line.strip()) for line in layout.splitlines())
+    if layout_line_count < len(lines) and Counter("".join(layout.split())) == Counter("".join(text.split())):
+        return layout
+    return text
+
+
 def extract_pdf(data: bytes) -> str:
     """Текст первых 50 страниц PDF.
 
@@ -75,7 +95,7 @@ def extract_pdf(data: bytes) -> str:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
             raise errors.FileUnreadableError
-        parts = [page.extract_text() or "" for page in reader.pages[:MAX_PDF_PAGES]]
+        parts = [_extract_pdf_page(page) for page in reader.pages[:MAX_PDF_PAGES]]
     except errors.AppError:
         raise
     except Exception as exc:

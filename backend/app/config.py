@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     ml_encoder_max_tokens: int = Field(default=8192, ge=8)
     ml_encoder_overlap: int = Field(default=64, ge=0)
     ml_encoder_batch_size: int = Field(default=2, ge=1)
+    ml_encoder_short_batch_size: int = Field(default=24, ge=1)
     ml_ner_max_tokens: int = Field(default=512, ge=8)
     ml_ner_overlap: int = Field(default=128, ge=0)
     ml_ner_batch_size: int = Field(default=8, ge=1)

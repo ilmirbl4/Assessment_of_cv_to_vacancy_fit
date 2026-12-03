@@ -5,6 +5,7 @@ from threading import Event
 
 import pytest
 
+from app.db.migrate import MIGRATIONS_DIR
 from app.services.security import PasswordService
 from tests.conftest import API, create_seeker, eventually, login, register_payload, upload_ready
 from tests.data import ADMIN, EMAIL, EN_TEXT, KAZAN, LIMIT, MOSCOW, NOW, PASSWORD, RU_TEXT, docx, pdf
@@ -233,6 +234,28 @@ def test_RES_12_background_failure(seeker, monkeypatch):
     error(seeker.client.post(MATCH, json={"filters": {}}), 409, "RESUME_FAILED")
 
 
+def test_resume_timeout_while_encoder_is_running(seeker, monkeypatch):
+    encoder = seeker.app.state.container.ml.bi_encoder
+    encode = encoder.encode
+    started, release = Event(), Event()
+
+    def blocked(texts):
+        started.set()
+        assert release.wait(5)
+        return encode(texts)
+
+    monkeypatch.setattr(encoder, "encode", blocked)
+    monkeypatch.setattr(seeker.settings, "resume_processing_timeout_s", 0.3)
+    try:
+        assert seeker.client.put(RESUME, files={"file": ("resume.docx", docx())}).status_code == 202
+        assert started.wait(2)
+        state = eventually(lambda: seeker.client.get(RESUME).json(), lambda r: r["status"] == "failed", timeout=2)
+        assert "слишком много времени" in state["error_message"]
+    finally:
+        release.set()
+    assert seeker.sql("SELECT count(*) FROM resume_analysis") == 0
+
+
 def test_MAT_01_requires_resume(seeker):
     error(seeker.client.post(MATCH, json={"filters": {}}), 409, "RESUME_NOT_FOUND")
 
@@ -308,6 +331,35 @@ def test_filter_decisions(ready, filters, excluded):
     expected = expected_ids(11, excluded)
     assert page["total"] == len(expected)
     assert [card["id"] for card in page["items"]] == expected[:10]
+
+
+def test_filters_recover_legacy_import(ready):
+    ready.sql(
+        """UPDATE vacancy SET employment_code='Полная занятость',
+           schedule_code='Полный рабочий день', experience_code=NULL, experience_years=NULL,
+           raw_payload=jsonb_set(raw_payload, '{requirement,experience}', '"от 0"')
+           WHERE source_id='v001'""",
+        method="execute",
+    )
+    ready.sql(
+        """UPDATE vacancy SET experience_code=NULL WHERE source_id='v002'""",
+        method="execute",
+    )
+    migration = (MIGRATIONS_DIR / "0003_normalize_vacancy_filters.sql").read_text(encoding="utf-8")
+    ready.sql(migration, method="execute")
+    assert ready.sql(migration, method="execute") == "UPDATE 0"
+
+    filters = {
+        "region_code": KAZAN,
+        "employment_type": "full",
+        "schedule": "fullDay",
+        "experience": "noExperience",
+    }
+    response = ready.client.post(MATCH, json={"filters": filters})
+    assert response.status_code == 201
+    assert [card["id"] for card in response.json()["items"]] == ["v001"]
+    assert ready.sql("SELECT experience_years FROM vacancy WHERE source_id='v001'") == 0
+    assert ready.sql("SELECT experience_code FROM vacancy WHERE source_id='v002'") == "between1And3"
 
 
 @pytest.mark.parametrize(

@@ -22,7 +22,9 @@ class SentenceTransformersBiEncoder:
         )
         self.version, self.config = identity("encoder", path, inference, settings.ml_manifest_path)
         self.dim = settings.ml_embedding_dim
-        self.model = Inference("encoder", path, threads, inference, self.dim)
+        self.model = Inference(
+            "encoder", path, threads, inference, self.dim, short_batch_size=settings.ml_encoder_short_batch_size
+        )
 
     def encode(self, texts: Sequence[str]) -> list[Embedding]:
         """Кодирует тексты в порядке входной последовательности."""

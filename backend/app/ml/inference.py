@@ -4,6 +4,7 @@ import bisect
 import re
 from collections import Counter
 from collections.abc import Iterator, Sequence
+from itertools import batched
 from typing import Any, Literal, TypedDict, cast
 
 import numpy as np
@@ -16,6 +17,7 @@ from app.ml.normalization import Section
 LABELS = ["O"] + [f"{prefix}-{kind.value}" for kind in RequirementType for prefix in ("B", "I")]
 Range = tuple[int, int]
 FloatArray = NDArray[np.float32]
+SHORT_WINDOW_TOKENS = 128
 
 
 class Entity(TypedDict):
@@ -239,7 +241,14 @@ class Inference:
     """Выполняет оконный инференс моделей, использованных при импорте."""
 
     def __init__(
-        self, stage: Literal["encoder", "ner"], path: str, threads: int, inference: dict[str, int], dim: int = 1024
+        self,
+        stage: Literal["encoder", "ner"],
+        path: str,
+        threads: int,
+        inference: dict[str, int],
+        dim: int = 1024,
+        *,
+        short_batch_size: int | None = None,
     ) -> None:
         """Load a standard local export and validate its actual output contract."""
         self.stage = stage
@@ -249,6 +258,7 @@ class Inference:
         torch.set_num_threads(threads)
         self.device = "cpu"
         self.batch_size = inference["batch_size"]
+        self.short_batch_size = short_batch_size if short_batch_size is not None else self.batch_size
         self.model: Any
         self.tokenizer: Any
         if stage == "encoder":
@@ -336,13 +346,15 @@ class Inference:
         tasks = [(i, j, inputs) for i, doc in enumerate(documents) for j, inputs in enumerate(doc["inputs"])]
         tasks.sort(key=lambda task: len(task[2]["input_ids"]))
         outputs: list[list[FloatArray | None]] = [[None] * len(doc["inputs"]) for doc in documents]
-        offset = 0
-        while offset < len(tasks):
-            batch = tasks[offset : offset + self.batch_size]
-            result = self.forward([task[2] for task in batch])
-            for (i, j, _), prediction in zip(batch, result, strict=True):
-                outputs[i][j] = prediction
-            offset += len(batch)
+        # Короткие фрагменты можно считать крупными пакетами, не дополняя их до длины целого резюме.
+        short_end = 0
+        if self.short_batch_size != self.batch_size:
+            short_end = bisect.bisect_right(tasks, SHORT_WINDOW_TOKENS, key=lambda task: len(task[2]["input_ids"]))
+        for group, batch_size in ((tasks[:short_end], self.short_batch_size), (tasks[short_end:], self.batch_size)):
+            for batch in batched(group, batch_size):
+                result = self.forward([task[2] for task in batch])
+                for (i, j, _), prediction in zip(batch, result, strict=True):
+                    outputs[i][j] = prediction
         predictions = []
         for row, doc, document_outputs in zip(rows, documents, outputs, strict=True):
             require(all(window is not None for window in document_outputs), "Отсутствует результат инференса окна.")

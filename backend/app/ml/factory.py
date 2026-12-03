@@ -58,15 +58,21 @@ class MlComponents:
             from fastapi import HTTPException
 
             raise HTTPException(503, "Очередь обработки заполнена. Повторите запрос позже.")
+        job = self._executor.submit(partial(fn, *args))
+        future = asyncio.wrap_future(job)
         self._pending += 1
-        future = asyncio.get_running_loop().run_in_executor(self._executor, partial(fn, *args))
+
+        def release_slot(done: asyncio.Future[Any]) -> None:
+            self._pending -= 1
+            if not done.cancelled():
+                done.exception()  # A timed-out caller may no longer be waiting for this result.
+
+        future.add_done_callback(release_slot)
         try:
             return await asyncio.shield(future)
         except asyncio.CancelledError:
-            await asyncio.shield(future)
+            job.cancel()
             raise
-        finally:
-            self._pending -= 1
 
 
 def build_ml(settings: Settings) -> MlComponents:
