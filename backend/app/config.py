@@ -11,7 +11,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_RESULTS = 100
-MAX_RERANK_CANDIDATES = 30
 PAGE_SIZE = 10
 MAX_PAGE = 10
 MAX_JSON_BODY_BYTES = 64 * 1024
@@ -67,8 +66,8 @@ class Settings(BaseSettings):
     smtp_timeout_s: int = 10
     resume_min_text_chars: int = 100
     resume_processing_timeout_s: float = 25
-    match_rerank_top_n: int = Field(default=MAX_RERANK_CANDIDATES, ge=1)
-    match_phrases_per_requirement: int = 3
+    match_rerank_top_n: int = Field(default=30, ge=1, le=2_147_483_647)
+    match_phrases_per_requirement: int = Field(default=3, ge=1)
     ml_covered_threshold: float = 0.75
     ml_partial_threshold: float = 0.45
     ml_cross_encoder_path: str = "/models/mmarco-mMiniLMv2-L12-H384-v1"

@@ -266,7 +266,8 @@ def expected_ids(count, excluded=()):
 
 
 @pytest.mark.parametrize("count", [0, 1, 9, 10, 11, 99, 100, 101], ids=lambda n: f"MAT-02-count-{n}")
-def test_result_count_sort_order_and_page_boundaries(ready, count, record_property):
+def test_result_count_sort_order_and_page_boundaries(ready, count, record_property, monkeypatch):
+    monkeypatch.setattr(ready.settings, "match_rerank_top_n", 101)
     ready.use_vacancies(count)
     expected = expected_ids(count)[:100]
     started = ready.client.post(MATCH, json={"filters": {}})
@@ -287,6 +288,33 @@ def test_result_count_sort_order_and_page_boundaries(ready, count, record_proper
     assert page["total_pages"] == (len(expected) + 9) // 10
     assert [card["id"] for card in page["items"]] == expected[:10]
     assert actual == expected
+
+
+def test_matching_limits_from_environment(make_stand, monkeypatch):
+    monkeypatch.setenv("MATCH_RERANK_TOP_N", "34")
+    monkeypatch.setenv("MATCH_PHRASES_PER_REQUIREMENT", "1")
+    with make_stand() as stand:
+        stand.use_vacancies(40)
+        create_seeker(stand)
+        login(stand.client)
+        upload_ready(stand.client)
+        assert stand.sql("SELECT count(*) FROM resume_fragment") > 1
+
+        scorer = stand.app.state.container.ml.scorer
+        score = scorer.score
+        scored_pairs = []
+
+        def capture(pairs):
+            scored_pairs.extend(pairs)
+            return score(pairs)
+
+        monkeypatch.setattr(scorer, "score", capture)
+        response = stand.client.post(MATCH, json={"filters": {}})
+
+        assert response.status_code == 201
+        assert response.json()["total"] == 34
+        assert stand.sql("SELECT candidates_k FROM recommendation_set") == 34
+        assert sorted(requirement for requirement, _ in scored_pairs) == ["Kubernetes", "Python", "SQL"]
 
 
 @pytest.mark.parametrize(

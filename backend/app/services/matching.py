@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from app.collector.normalizer import build_source_fields
-from app.config import MAX_PAGE, MAX_RERANK_CANDIDATES, MAX_RESULTS, PAGE_SIZE, Settings
+from app.config import MAX_PAGE, MAX_RESULTS, PAGE_SIZE, Settings
 from app.domain.clock import Clock
 from app.domain.models import (
     Favorite,
@@ -153,7 +153,7 @@ class MatchingService:
         async with self._locks[user.id]:
             resume = await self._refresh_resume(await self._ready_resume(user))
             started = time.perf_counter()
-            top_n = min(self._settings.match_rerank_top_n, MAX_RERANK_CANDIDATES)
+            top_n = self._settings.match_rerank_top_n
             if resume.embedding is None:
                 raise errors.ResumeFailedError
             candidates = await self._repos.vacancies.search_candidates(resume.embedding, filters, top_n)

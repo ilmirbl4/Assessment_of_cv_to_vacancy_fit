@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query, Response
 
 from app.api.deps import ContainerDep, Seeker
 from app.api.routers.common import errors
-from app.config import MAX_PAGE, MAX_RERANK_CANDIDATES, PAGE_SIZE
+from app.config import MAX_PAGE, PAGE_SIZE
 from app.domain.models import MatchFilters as DomainFilters
 from app.reference import EMPLOYMENT, EXPERIENCE, SCHEDULES
 from app.schemas.models import (
@@ -69,7 +69,8 @@ async def dictionaries(response: Response, container: ContainerDep) -> Dictionar
     status_code=201,
     response_model=MatchPage,
     summary="Запуск подбора",
-    description=f"Подбирает до {MAX_RERANK_CANDIDATES} вакансий под резюме и фильтры. Возвращает первую страницу.",
+    description="Подбирает вакансии под резюме и фильтры с учётом настроенного лимита кандидатов. "
+    "Возвращает первую страницу.",
     responses=errors(401, 403, 409, 422),
 )
 async def start_matching(body: MatchRunRequest, user: Seeker, container: ContainerDep) -> MatchPage:

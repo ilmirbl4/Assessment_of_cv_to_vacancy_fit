@@ -1,4 +1,4 @@
-"""Адаптер дообученного rubert-mini-frida для поля требований."""
+"""Адаптер дообученного rubert-mini-frida для требований и обязанностей."""
 
 from collections.abc import Sequence
 from typing import Any
@@ -21,13 +21,13 @@ class FridaRequirementExtractor:
             batch_size=settings.ml_ner_batch_size,
         )
         model_version, self.config = identity("ner", path, inference, settings.ml_manifest_path)
-        self.config["postprocessing"] = "drop-soft-skills-and-symbol-only-v1"
-        self.config["source_fields"] = ["requirements"]
+        self.config["postprocessing"] = "drop-symbol-only-v1"
+        self.config["source_fields"] = ["requirements", "duties"]
         self.version = fingerprint([model_version, self.config["postprocessing"], self.config["source_fields"]])
         self.model = Inference("ner", path, threads, inference)
 
     def extract(self, vacancy: NormalizedVacancy) -> list[VacancyRequirement]:
-        """Возвращает сущности, выделенные из поля «Требования»."""
+        """Возвращает сущности из полей «Требования» и «Обязанности»."""
         (requirements,) = self.extract_many([vacancy])
         return requirements
 
@@ -37,7 +37,7 @@ class FridaRequirementExtractor:
         positions: list[int] = []
         requirements: list[list[VacancyRequirement]] = [[] for _ in vacancies]
         for index, vacancy in enumerate(vacancies):
-            text, bodies, sections = prepare_text(vacancy.raw.get("requirements"), None)
+            text, bodies, sections = prepare_text(vacancy.raw.get("requirements"), vacancy.raw.get("duty"))
             if text:
                 positions.append(index)
                 rows.append({"model_text": text, "fields": {**bodies, "source_fields": sections}})
@@ -57,6 +57,6 @@ class FridaRequirementExtractor:
                     e["is_preferred"],
                 )
                 for e in entities
-                if e["requirement_type"] != RequirementType.SOFT_SKILL and any(char.isalnum() for char in e["text"])
+                if any(char.isalnum() for char in e["text"])
             ]
         return requirements
