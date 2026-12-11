@@ -7,15 +7,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from itertools import batched
+from time import perf_counter
 from typing import Any
 
 from app.collector.normalizer import InvalidVacancyError, normalize
 from app.domain.clock import Clock
 from app.domain.models import NormalizedVacancy, Vacancy
 from app.ml.factory import MlComponents
-from app.ml.vacancy_text import vacancy_embedding_text
 from app.repositories.interfaces import VacancyRepository
 from app.services.requirement_vectors import REQUIREMENT_BATCH_SIZE, store_requirement_batch
+from app.services.vacancy_analysis import VacancyAnalysis
 
 log = logging.getLogger("app.collector.ingest")
 
@@ -63,37 +64,30 @@ def base_vacancy(norm: NormalizedVacancy, ml: MlComponents, now: datetime) -> Va
         experience_years=norm.experience_years,
         employer=norm.employer,
         content_hash=norm.content_hash,
+        embedding_input_hash=norm.embedding_input_hash,
+        ner_input=norm.ner_input if hasattr(ml.extractor, "predict_raw") else None,
     )
-
-
-def analyse_vacancies(norms: Sequence[NormalizedVacancy], ml: MlComponents, now: datetime) -> list[Vacancy]:
-    """Считает требования и векторы пакетом (синхронно: вызывать в потоке)."""
-    if not norms:
-        return []
-    texts = [vacancy_embedding_text(n.title, n.requirements, n.duties) for n in norms]
-    vectors = ml.bi_encoder.encode(texts)
-    requirements = ml.extractor.extract_many(norms)
-    return [
-        replace(base_vacancy(norm, ml, now), requirements=tuple(reqs), embedding=vector)
-        for norm, vector, reqs in zip(norms, vectors, requirements, strict=True)
-    ]
 
 
 class VacancyIngestor:
     """Конвейер загрузки пакетов вакансий (общий для сбора и демо-данных)."""
 
-    def __init__(self, repo: VacancyRepository, ml: MlComponents, clock: Clock, timezone: str) -> None:
+    def __init__(
+        self, repo: VacancyRepository, ml: MlComponents, clock: Clock, timezone: str, analysis: VacancyAnalysis
+    ) -> None:
         """Создаёт конвейер."""
         self._repo = repo
         self._ml = ml
         self._clock = clock
         self._timezone = timezone
+        self._analysis = analysis
         self._seen_values: set[str] = set()
 
     async def ingest(
         self, batch: Sequence[Mapping[str, Any]], run_id: str | None = None, checkpoint: tuple[str, int] | None = None
     ) -> IngestResult:
         """Нормализует и сохраняет пакет; неизменённые не пересчитываются, ошибочные считаются и пропускаются."""
+        start = perf_counter()
         result = IngestResult()
         now = self._clock.now()
         unique: dict[str, NormalizedVacancy] = {}
@@ -113,24 +107,44 @@ class VacancyIngestor:
         if not unique:
             return result
         states = await self._repo.get_ingest_states(list(unique), self._ml.vacancy_model_version)
-        fresh = {
+        stale = {vid for vid, state in states.items() if state.date_modify > unique[vid].date_modify}
+        fresh = stale | {
             vid
             for vid, norm in unique.items()
             if (state := states.get(vid)) is not None
             and state.analysis_fresh
             and state.content_hash == norm.content_hash
         }
-        analysed = await self._ml.run(
-            analyse_vacancies, [n for vid, n in unique.items() if vid not in fresh], self._ml, now
+        pending = [vac for vid, vac in unique.items() if vid not in fresh]
+        requirements = await self._analysis.requirements(pending)
+        vectors = await self._analysis.embeddings(
+            [v for v in pending if not (v.id in states and states[v.id].embedding_input_hash == v.embedding_input_hash)]
         )
+        analysed = [
+            replace(base_vacancy(v, self._ml, now), requirements=requirements[v.id], embedding=vectors.get(v.id))
+            for v in pending
+        ]
+        vector_start = perf_counter()
         texts = list(dict.fromkeys(r.text for vacancy in analysed for r in vacancy.requirements))
         missing_vectors = await self._repo.missing_requirement_vectors(texts)
         for texts_batch in batched(missing_vectors, REQUIREMENT_BATCH_SIZE):
             await store_requirement_batch(self._ml, self._repo, texts_batch)
         kept = [base_vacancy(unique[vid], self._ml, now) for vid in fresh]
+        storage_start = perf_counter()
         stored = await self._repo.upsert_batch(
             [*analysed, *kept], keep_analysis=fresh, ingestion_run_id=run_id, checkpoint=checkpoint
         )
         result.new, result.updated, result.unchanged = stored.new, stored.updated, stored.unchanged
         result.errors += len(stored.failed_ids)
+        log.info(
+            "Vacancy ingest: records=%s stale=%s reused_analysis=%s requirement_vectors=%s "
+            "requirement_vectors_s=%.3f storage_s=%.3f total_s=%.3f",
+            len(unique),
+            len(stale),
+            len(fresh - stale),
+            len(missing_vectors),
+            storage_start - vector_start,
+            perf_counter() - storage_start,
+            perf_counter() - start,
+        )
         return result

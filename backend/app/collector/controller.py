@@ -7,6 +7,7 @@ import logging
 from datetime import timedelta
 from itertools import islice
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -49,6 +50,7 @@ class Controller:
         c = self.c
         s = c.settings
         success = False
+        start = perf_counter()
         try:
             if api_run is None:
                 paths = (
@@ -77,6 +79,10 @@ class Controller:
             log.exception("Сбор не завершён")
             await c.database.pool.execute("UPDATE pipeline_state SET error=$1,updated_at=now()", str(exc)[:500])
         finally:
+            elapsed = perf_counter() - start
+            log.info("Vacancy collection: run_id=%s success=%s wall_seconds=%.3f", run_id, success, elapsed)
+            if elapsed >= timedelta(hours=48).total_seconds():
+                log.warning("Vacancy collection exceeded 48h: run_id=%s", run_id)
             now = c.clock.now()
             delay = (
                 timedelta(minutes=s.collector_incremental_interval_min)

@@ -51,7 +51,13 @@ async def migrate(conn: asyncpg.Connection) -> list[str]:
         done = {row["version"] for row in await conn.fetch("SELECT version FROM schema_migration")}
         if "0001_initial" in done:
             async with conn.transaction():
-                await validate_original(conn, (MIGRATIONS_DIR / "0001_initial.sql").read_text())
+                schema = (MIGRATIONS_DIR / "0001_initial.sql").read_text()
+                if "0004_gliner_n13" in done:
+                    schema += (MIGRATIONS_DIR / "0002_runtime.sql").read_text()
+                    schema += (MIGRATIONS_DIR / "0004_gliner_n13.sql").read_text()
+                if "0005_requirement_review" in done:
+                    schema += (MIGRATIONS_DIR / "0005_requirement_review.sql").read_text()
+                await validate_original(conn, schema)
         for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
             if path.stem in done:
                 continue

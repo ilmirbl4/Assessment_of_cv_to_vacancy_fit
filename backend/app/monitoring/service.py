@@ -18,8 +18,7 @@ from app.collector.json_source import checksum, records
 from app.collector.normalizer import normalize
 from app.domain.models import NormalizedVacancy
 from app.ml.artifacts import fingerprint
-from app.ml.factory import MlComponents
-from app.ml.vacancy_text import vacancy_embedding_text
+from app.ml.vacancy_text import content_hash as legacy_content_hash
 from app.monitoring.statistics import adversarial, indicator
 from app.repositories.postgres._mapping import vector_from_text
 
@@ -41,23 +40,6 @@ def features(category: Any, requirements: Any, embedding: Any) -> Any:
         "skills_count": len(skills),
         "embedding": [float(x) for x in embedding],
     }
-
-
-def _fill_reference_inputs(
-    ml: MlComponents,
-    vacancies: Sequence[NormalizedVacancy],
-    embeddings: dict[str, Sequence[float]],
-    requirements: dict[str, list[dict[str, str]]],
-) -> None:
-    missing_vectors = [v for v in vacancies if v.id not in embeddings]
-    if missing_vectors:
-        texts = [vacancy_embedding_text(v.title, v.requirements, v.duties) for v in missing_vectors]
-        embeddings.update(zip((v.id for v in missing_vectors), ml.bi_encoder.encode(texts), strict=True))
-    missing_requirements = [v for v in vacancies if v.id not in requirements]
-    if missing_requirements:
-        extracted = ml.extractor.extract_many(missing_requirements)
-        for v, reqs in zip(missing_requirements, extracted, strict=True):
-            requirements[v.id] = [{"type": r.type.value, "text": r.text} for r in reqs]
 
 
 class Monitoring:
@@ -87,16 +69,19 @@ class Monitoring:
         rows = await c.database.pool.fetch(
             """SELECT b.source_id,e.embedding::text AS stored_vector,s.analysis->'embedding' AS staged_vector,
             CASE
-                WHEN s.analysis ? 'requirements' THEN s.analysis->'requirements'
+                WHEN s.analysis ? 'requirements' THEN (SELECT coalesce(jsonb_agg(item),'[]'::jsonb)
+                    FROM jsonb_array_elements(s.analysis->'requirements') item WHERE (item->>'is_representative')::bool)
                 WHEN a.vacancy_id IS NOT NULL OR (v.content_hash=b.content_hash AND v.model_version=$6) THEN COALESCE(
                     (SELECT jsonb_agg(jsonb_build_object('type',r.requirement_type,'text',r.text))
-                     FROM vacancy_requirement r WHERE r.vacancy_id=v.id AND r.extractor_model_id=$7),
+                     FROM vacancy_requirement r
+                     WHERE r.vacancy_id=v.id AND r.extractor_model_id=$7 AND r.is_representative),
                     '[]'::jsonb)
             END AS requirements
-            FROM unnest($1::text[],$2::bytea[]) AS b(source_id,content_hash)
+            FROM unnest($1::text[],$2::bytea[],$8::bytea[],$9::bytea[])
+                AS b(source_id,content_hash,embedding_hash,legacy_hash)
             LEFT JOIN vacancy v ON v.source_id=b.source_id
             LEFT JOIN vacancy_embedding e ON e.vacancy_id=v.id AND e.model_id=$3 AND e.dim=$4
-                AND e.content_hash=b.content_hash
+                AND (e.embedding_input_hash=b.embedding_hash OR e.content_hash=b.legacy_hash)
             LEFT JOIN vacancy_analysis a ON a.vacancy_id=v.id AND a.pipeline_id=$6
                 AND a.content_hash=b.content_hash AND a.ner_id=$7
             LEFT JOIN staged_vacancy s ON s.vacancy_id=v.id AND s.job_id=$5 AND s.content_hash=v.content_hash
@@ -108,6 +93,8 @@ class Monitoring:
             rebuild_job,
             c.ml.vacancy_model_version,
             ids.ner_id,
+            [v.embedding_input_hash for v in vacancies],
+            [legacy_content_hash(v.title, v.requirements, v.duties) for v in vacancies],
         )
         embeddings: dict[str, Sequence[float]] = {}
         requirements: dict[str, list[dict[str, str]]] = {}
@@ -119,8 +106,11 @@ class Monitoring:
                 embeddings[source_id] = vector_from_text(row["stored_vector"])
             if row["requirements"] is not None:
                 requirements[source_id] = row["requirements"]
-        if len(embeddings) < len(vacancies) or len(requirements) < len(vacancies):
-            await c.ml.run(_fill_reference_inputs, c.ml, vacancies, embeddings, requirements)
+        embeddings.update(await c.analysis.embeddings([v for v in vacancies if v.id not in embeddings]))
+        extracted = await c.analysis.requirements([v for v in vacancies if v.id not in requirements])
+        requirements.update(
+            {vid: [{"type": r.type.value, "text": r.text} for r in groups] for vid, groups in extracted.items()}
+        )
         await self._store_reference_batch(
             [
                 (v.id, v.content_hash.hex(), features(v.professional_area, requirements[v.id], embeddings[v.id]))

@@ -13,6 +13,7 @@ from app.db.database import Database
 from app.domain.clock import Clock, SystemClock
 from app.ml.factory import MlComponents, build_ml
 from app.repositories.factory import Repositories, build_repositories
+from app.repositories.postgres.ner_cache import PgNerCache
 from app.services.auth import AuthService
 from app.services.email import EmailSender, SmtpEmailSender
 from app.services.matching import MatchingService
@@ -20,6 +21,7 @@ from app.services.rate_limit import MemoryRateLimiter, RateLimiter
 from app.services.resume import ResumeService
 from app.services.security import PasswordService
 from app.services.tasks import TaskRegistry
+from app.services.vacancy_analysis import VacancyAnalysis
 
 
 @dataclass(slots=True)
@@ -40,6 +42,7 @@ class Container:
     matching: MatchingService
     ingestor: VacancyIngestor
     collection: CollectionService
+    analysis: VacancyAnalysis
     monitoring: Any = None
     controller: Any = None
     pipeline_id: str = ""
@@ -96,7 +99,8 @@ def build_container(
     # создание сборщика вакансий, внутри него
     # создание клиента API для доступа к внешнему источнику вакансий (Trudvsem)
     # создание пайплайна обработки вакансий (API, предобработка, NER, би-энкодер)
-    ingestor = VacancyIngestor(repos.vacancies, ml, clock, settings.app_timezone)
+    analysis = VacancyAnalysis(ml, PgNerCache(database))
+    ingestor = VacancyIngestor(repos.vacancies, ml, clock, settings.app_timezone, analysis)
     factory = client_factory or (
         lambda: ApiClient(settings.trudvsem_base_url, max_attempts=settings.collector_max_attempts)
     )
@@ -115,6 +119,7 @@ def build_container(
         resumes=ResumeService(repos, ml, tasks, clock, settings),
         matching=MatchingService(repos, ml, clock, settings),
         ingestor=ingestor,
+        analysis=analysis,
         collection=CollectionService(repos.collection_runs, repos.vacancies, ingestor, factory, clock, settings, tasks),
     )
 

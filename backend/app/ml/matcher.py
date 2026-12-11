@@ -24,6 +24,7 @@ def round_half_up(value: float) -> int:
 
 
 PARTIAL_CREDIT = 0.5
+COVERAGE_VERSION = "coverage-v2-unscored"
 
 
 def _credit(status: RequirementStatus) -> float:
@@ -40,6 +41,8 @@ def _sums(
     gained = mandatory = total = 0.0
     for verdict in verdicts:
         req = verdict.requirement
+        if req is not None and not req.should_score:
+            continue
         weight = weights.get(req.type, 1.0) if req is not None else 1.0
         gained += weight * _credit(verdict.status)
         total += weight
@@ -50,19 +53,19 @@ def _sums(
 
 def coverage_score(
     verdicts: Sequence[RequirementVerdict], type_weights: Mapping[RequirementType, float] | None = None
-) -> float:
-    """Покрытие ``min(1, Σ_все w·credit / Σ_обязательные w)``; без вердиктов 0."""
+) -> float | None:
+    """Покрытие ``min(1, Σ_все w·credit / Σ_обязательные w)``; при нулевом знаменателе отсутствует."""
     gained, denominator = _sums(verdicts, type_weights)
-    return 0.0 if denominator <= 0 else min(1.0, gained / denominator)
+    return None if denominator <= 0 else min(1.0, gained / denominator)
 
 
 def match_percent(
     verdicts: Sequence[RequirementVerdict], type_weights: Mapping[RequirementType, float] | None = None
-) -> int:
+) -> int | None:
     """Степень соответствия ``round_half_up(100 × покрытие)``, 0..100."""
     gained, denominator = _sums(verdicts, type_weights)
     if denominator <= 0:
-        return 0
+        return None
     return max(0, min(100, round_half_up(100 * min(gained, denominator) / denominator)))
 
 
@@ -103,7 +106,7 @@ class RequirementMatcher:
         """
         vectors = dict(prepared_vectors or {})
         if phrases:
-            if any(r.text not in vectors for _, requirements in vacancies for r in requirements):
+            if any(r.should_score and r.text not in vectors for _, requirements in vacancies for r in requirements):
                 raise RuntimeError("Не подготовлены векторы требований вакансий")
             missing_phrases = [text for text in dict.fromkeys(phrases) if text not in vectors]
             if missing_phrases:
@@ -114,6 +117,9 @@ class RequirementMatcher:
         index: list[list[tuple[int, int]]] = []  # на каждое требование: (позиция фразы, позиция пары)
         for _, requirements in vacancies:
             for requirement in requirements:
+                if not requirement.should_score:
+                    index.append([])
+                    continue
                 similarity = phrase_vectors @ np.asarray(vectors[requirement.text]) if phrases else []
                 ranked = sorted(range(len(phrases)), key=lambda i: (-float(similarity[i]), i))[
                     : self._config.phrases_per_requirement

@@ -11,8 +11,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.domain.models import Employer, NormalizedVacancy, SourceField
+from app.domain.ner_input import NerInput
 from app.ml.normalization import prepare_text
-from app.ml.vacancy_text import content_hash
+from app.ml.vacancy_text import analysis_input_hash, embedding_input_hash
 from app.reference import (
     EMPLOYMENT_SOURCE,
     SCHEDULE_SOURCE,
@@ -238,6 +239,11 @@ def normalize(
     Raises:
         InvalidVacancyError: нет обязательных полей или они некорректны.
     """
+    if not isinstance(raw, Mapping):
+        raise InvalidVacancyError("ожидался объект вакансии")
+    wrapper = raw.get("vacancy")
+    if isinstance(wrapper, Mapping):
+        raw = wrapper
     sink = seen_values if seen_values is not None else set()
     for key in REQUIRED_FIELDS:
         if not raw.get(key):
@@ -247,6 +253,11 @@ def normalize(
         modified = parse_source_datetime(str(raw["date_modify"]))
     except ValueError as exc:
         raise InvalidVacancyError("некорректная дата") from exc
+
+    try:
+        ner_input = NerInput.from_fields(raw.get("requirements"), raw.get("skills"))
+    except ValueError as exc:
+        raise InvalidVacancyError(f"Вакансия {raw['id']}: {exc}") from exc
 
     title = str(raw["job-name"]).strip()
     if not title:
@@ -304,7 +315,9 @@ def normalize(
         education=education,
         experience_years=years,
         employer=_employer(company, sink),
-        content_hash=content_hash(title, requirements_text, duties_text),
+        content_hash=analysis_input_hash(title, requirements_text, duties_text, ner_input.digest),
+        embedding_input_hash=embedding_input_hash(title, requirements_text, duties_text),
+        ner_input=ner_input,
     )
 
 

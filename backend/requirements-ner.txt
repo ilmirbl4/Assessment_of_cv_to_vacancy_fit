@@ -1,0 +1,11 @@
+# Isolated CPU worker. Transformers 4.51.3 is required for N13 parity.
+--extra-index-url https://download.pytorch.org/whl/cpu
+gliner==0.2.27
+transformers==4.51.3
+tokenizers==0.21.4
+torch==2.8.0+cpu ; sys_platform == 'linux'
+torch==2.8.0 ; sys_platform != 'linux'
+onnxruntime==1.32.0
+sentencepiece==0.2.3
+numpy==2.2.6
+huggingface-hub==0.36.2

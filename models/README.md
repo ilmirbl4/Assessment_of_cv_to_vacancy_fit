@@ -10,7 +10,7 @@
 | Каталог | Назначение | Происхождение |
 |---|---|---|
 | `USER-bge-m3/` | би-энкодер вакансий и резюме, 1024 измерения, CLS + L2 | `deepvk/USER-bge-m3`, ревизия `0cc6cfe48e260fb0474c753087a69369e88709ae` |
-| `rubert-mini-frida-ner/` | NER требований и навыков, BIO, шесть типов | локальный экспорт `checkpoint-1690`; публичной ревизии нет |
+| `gliner-n13/` | NER исходных требований и навыков, FP32 ONNX | GLiNER N13, дообученный `urchade/gliner_multi-v2.1`, seed 3407 |
 | `mmarco-mMiniLMv2-L12-H384-v1/` | кросс-энкодер пар «требование — фрагмент», ONNX INT8 на CPU | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, ревизия `1427fd652930e4ba29e8149678df786c240d8825` |
 
 Скачиваемые файлы, их SHA-256 и ревизии зафиксированы в `manifest.json`. При старте приложение
@@ -26,13 +26,20 @@
 Перед оценкой кросс-энкодером подбор отбирает до `MATCH_RERANK_TOP_N` вакансий по близости векторов.
 Лимит задан в `ml/.env` и по умолчанию равен 30.
 
+## Экспорт N13
+
+Инструкция по [упаковке и проверке N13](../docs/ner-n13-operations.md) описывает подготовку
+`gliner-n13/n13_manifest.json` с SHA-256 всех файлов. Экспорт и манифест доставляются
+вместе. В `manifest.json` сохранены записи би-энкодера, кросс-энкодера и исторической Frida.
+Для проверки архивных файлов перед откатом добавьте `--legacy-frida` к `--verify`.
+
 ## Доставка на чистый сервер
 
 1. На машине с доставленными артефактами выполните `sh deploy/package-artifacts.sh`.
    Скрипт проверит локальные hashes и создаст `data/artifacts/runtime-artifacts.tar.gz`
-   (публичные модели + эталон) и `data/artifacts/private-ner.tar.gz` (обученная NER).
+   (модели и эталон) и `data/artifacts/private-ner.tar.gz` (отдельный пакет N13).
 2. Перенесите архивы и `SHA256SUMS` на сервер, распакуйте в корень проекта:
-   `tar -xzf runtime-artifacts.tar.gz`, `tar -xzf private-ner.tar.gz`.
+   `tar -xzf runtime-artifacts.tar.gz`. При доставке только N13 используйте `tar -xzf private-ner.tar.gz`.
 3. Проверьте `cd backend && python3 -m scripts.download_models --verify`.
    Backend в контейнере работает от UID 10001: выдайте весам права на чтение
    (`chmod -R a+rX models`), иначе старт завершится `PermissionError` на `model.safetensors`.

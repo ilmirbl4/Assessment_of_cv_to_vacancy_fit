@@ -30,7 +30,10 @@ export function VacancyCardItem({ vacancy, page }: { vacancy: VacancyCard; page:
           Опубликовано {formatDate(vacancy.published_at)}
         </p>
       </div>
-      <MatchBadge percent={vacancy.match_percent} />
+      <div className="text-right">
+        <MatchBadge percent={vacancy.match_percent} />
+        {vacancy.coverage_partial ? <p className="mt-1 text-sm text-text-muted">По проверяемым условиям</p> : null}
+      </div>
     </li>
   );
 }

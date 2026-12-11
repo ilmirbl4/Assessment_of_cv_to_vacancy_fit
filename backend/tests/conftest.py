@@ -204,7 +204,7 @@ def make_stand(database, tmp_path, monkeypatch):
     from app.main import create_app
 
     @contextmanager
-    def open_stand(*, real_ml=False, overrides=None, source=None, base_url="http://testserver"):
+    def open_stand(*, real_ml=False, overrides=None, source=None, base_url="http://testserver", test_ml=None):
         _, port, name = database
         initial = tmp_path / "initial.json"
         initial.write_text(json.dumps({"vacancies": catalog()}, ensure_ascii=False))
@@ -237,7 +237,11 @@ def make_stand(database, tmp_path, monkeypatch):
             monitoring_favorite_reference="",
             monitoring_min_samples=10,
             ml_embedding_dim=1024 if real_ml else 3,
-            ml_ner_path=str(ROOT / "models/rubert-mini-frida-ner"),
+            ml_ner_path=str(ROOT / "models/gliner-n13"),
+            ml_ner_python=os.environ.get("CVFIT_NER_PYTHON", str(ROOT / "backend/.venv-ner/bin/python")),
+            ml_ner_max_tokens=None,
+            ml_ner_overlap=None,
+            ml_ner_batch_size=1,
             ml_bi_encoder_path=str(ROOT / "models/USER-bge-m3"),
             ml_cross_encoder_path=str(ROOT / "models/mmarco-mMiniLMv2-L12-H384-v1"),
             ml_manifest_path=str(ROOT / "models/manifest.json"),
@@ -264,10 +268,10 @@ def make_stand(database, tmp_path, monkeypatch):
             monkeypatch.setattr(Monitoring, "prepare_reference", no_reference)
         else:
             monkeypatch.setattr(Monitoring, "prepare_reference", prepare_test_reference)
-        ml = None if real_ml else MlComponents(Extractor(), RuleResumeSegmenter(), Encoder(), Scorer())
+        ml = None if real_ml else (test_ml or MlComponents(Extractor(), RuleResumeSegmenter(), Encoder(), Scorer()))
         app = create_app(settings, ml=ml, sender=mail, clock=clock, client_factory=source)
         with TestClient(app, base_url=base_url) as client:
-            stop = monotonic() + (240 if real_ml else 25)
+            stop = monotonic() + (600 if real_ml else 25)
             while monotonic() < stop:
                 state = client.get(API + "/status").json()
                 assert not state["error"], state["error"]

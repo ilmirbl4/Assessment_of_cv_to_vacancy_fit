@@ -17,6 +17,7 @@ class ActiveModels:
     bi_id: int = 0
     bi_dim: int = 0
     ce_id: int = 0
+    ner_runtime_version: str | None = None
 
 
 class PgModelRegistry:
@@ -46,6 +47,9 @@ class PgModelRegistry:
                 )
                 if spec.kind == "ner":
                     self._active.ner_id = model_id
+                    self._active.ner_runtime_version = (
+                        spec.config.get("raw_version") if spec.name == "gliner-n13" else None
+                    )
                 elif spec.kind == "cross_encoder":
                     self._active.ce_id = model_id
                 else:

@@ -19,8 +19,10 @@ from app.schemas.models import (
     FavoriteRequest,
     MatchPage,
     MatchRunRequest,
+    NerSources,
     Option,
     Requirement,
+    RequirementOccurrence,
     SourceField,
     VacancyDetail,
     card_out,
@@ -122,15 +124,46 @@ async def vacancy_detail(vacancy_id: str, user: Seeker, container: ContainerDep)
         employer_name=v.employer_name,
         published_at=date_str(v.published_at),
         match_percent=data.match_percent,
+        has_ready_resume=data.has_ready_resume,
+        coverage_partial=any(req.needs_review for req in v.requirements),
         region_name=v.region_name,
         source_url=v.source_url,
         is_active=v.is_active,
         is_favorite=data.is_favorite,
         source_fields=[SourceField(label=f.label, value=f.value) for f in v.source_fields],
         requirements=[
-            Requirement(number=r.number, text=r.text, status=REQUIREMENT_STATUS[r.status], resume_quote=r.resume_quote)
+            Requirement(
+                number=r.number,
+                text=r.text,
+                status=REQUIREMENT_STATUS[r.status],
+                resume_quote=r.resume_quote,
+                evaluated=data.match_percent is not None and (r.requirement is None or r.requirement.should_score),
+                modality=r.requirement.modality if r.requirement else None,
+                occurrences=[
+                    RequirementOccurrence(
+                        source_field=occ.source_field,
+                        source_item_index=occ.source_item_index,
+                        span_start=occ.span_start,
+                        span_end=occ.span_end,
+                        offset_schema=occ.offset_schema,
+                        type=occ.type,
+                        confidence=occ.confidence,
+                        modality=occ.modality,
+                        review=occ.review,
+                    )
+                    for occ in (r.requirement, *r.requirement.occurrences)
+                ]
+                if r.requirement is not None
+                else [],
+            )
             for r in data.verdicts
         ],
+        ner_sources=NerSources(
+            requirements_raw=v.ner_input.requirements_raw,
+            skills_raw=list(v.ner_input.skills_raw),
+        )
+        if v.ner_input is not None
+        else None,
     )
 
 

@@ -9,6 +9,8 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 
+from app.domain.ner_input import NerInput
+
 # L2-нормированный вектор ``array("f")``: компактно и без numpy в домене.
 Embedding = array[float]
 
@@ -147,16 +149,51 @@ class SourceField:
     value: str
 
 
+class Modality(StrEnum):
+    """Deterministic interpretation of the source clause."""
+
+    REQUIRED = "REQUIRED"
+    PREFERRED = "PREFERRED"
+    NOT_REQUIRED = "NOT_REQUIRED"
+    UNSPECIFIED = "UNSPECIFIED"
+
+
+@dataclass(frozen=True, slots=True)
+class RequirementReview:
+    """The original block whose coverage requires a manual review."""
+
+    reason: str
+    text: str
+    start_char: int
+    end_char: int
+
+
 @dataclass(frozen=True, slots=True)
 class VacancyRequirement:
-    """Требование вакансии: дословный срез нормализованного поля."""
+    """One occurrence, or a logical representative with its additional occurrences."""
 
     type: RequirementType
     text: str
-    source_field: str  # "requirements" | "duties"
+    source_field: str
     span_start: int
     span_end: int
     is_preferred: bool = False
+    source_item_index: int | None = None
+    confidence: float | None = None
+    offset_schema: str = "normalized-codepoints-v1"
+    modality: Modality | None = None
+    occurrences: tuple[VacancyRequirement, ...] = ()
+    review: RequirementReview | None = None
+
+    @property
+    def needs_review(self) -> bool:
+        """Whether the requirement leaves part of coverage unresolved."""
+        return self.review is not None or self.modality == Modality.UNSPECIFIED
+
+    @property
+    def should_score(self) -> bool:
+        """Only positive, determinate conditions contribute to coverage."""
+        return self.review is None and self.modality not in (Modality.NOT_REQUIRED, Modality.UNSPECIFIED)
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +241,8 @@ class Vacancy:
     experience_years: int | None = None
     employer: Employer | None = None
     content_hash: bytes = b""
+    embedding_input_hash: bytes = b""
+    ner_input: NerInput | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,7 +271,8 @@ class IngestState:
     date_modify: datetime
     content_hash: bytes
     is_active: bool
-    analysis_fresh: bool  # есть вектор активной модели по этому тексту и совпала model_version
+    analysis_fresh: bool
+    embedding_input_hash: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,9 +334,9 @@ class MatchResult:
     """Результат сопоставления резюме с одной вакансией."""
 
     vacancy_id: str
-    match_percent: int
+    match_percent: int | None
     verdicts: tuple[RequirementVerdict, ...]
-    coverage_score: float = 0.0
+    coverage_score: float | None = 0.0
     retrieval_score: float = 0.0
 
 
@@ -381,3 +421,5 @@ class NormalizedVacancy:
     experience_years: int | None = None
     employer: Employer | None = None
     content_hash: bytes = b""
+    embedding_input_hash: bytes = b""
+    ner_input: NerInput = field(default_factory=NerInput)

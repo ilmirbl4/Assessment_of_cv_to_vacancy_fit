@@ -18,17 +18,26 @@ from app.domain.models import (
     Employer,
     IngestState,
     MatchFilters,
-    RequirementType,
     SourceField,
     UpsertResult,
     Vacancy,
     VacancyCandidate,
     VacancyRequirement,
 )
+from app.domain.ner_input import NerInput
 from app.ml.artifacts import fingerprint
+from app.ml.vacancy_text import content_hash as legacy_content_hash
 from app.reference import Option, normalize_label
+from app.repositories.errors import ConcurrentVacancyUpdateError
 from app.repositories.postgres._mapping import NO_REGION, sanitize, sql_template, vector_from_text, vector_to_text
 from app.repositories.postgres.registry import ActiveModels
+from app.repositories.postgres.requirement_rows import (
+    INSERT_COLUMNS,
+    RECORD_COLUMNS,
+    SELECT_COLUMNS,
+    group_rows,
+    serialize_occurrences,
+)
 
 log = logging.getLogger("app.repositories.postgres.vacancies")
 
@@ -58,6 +67,7 @@ _COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("is_active", "boolean", "{}"),
     ("closed_at", "timestamptz", "{}"),
     ("content_hash", "bytea", "{}"),
+    ("embedding_input_hash", "bytea", "{}"),
     ("raw_payload", "text", "{}::jsonb"),
     ("source_fields", "text", "{}::jsonb"),
     ("model_version", "text", "{}"),
@@ -119,41 +129,41 @@ class PgVacancyRepository:
         """Возвращает найденные вакансии; исходная запись нужна для подробного просмотра."""
         if not ids:
             return {}
-        async with self._db.pool.acquire() as conn:
+        async with self._db.pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
             rows = await conn.fetch(
                 "SELECT v.id, v.source_id, v.title, v.salary_min, v.salary_max, v.published_at, v.region_code, "
                 "v.employment_code, v.schedule_code, v.experience_code, v.vacancy_url, v.source_fields, "
                 "v.model_version, v.source_modified_at, v.is_active, v.first_seen_at, v.updated_at, v.closed_at, "
                 "v.requirements, v.duties, v.qualification, v.education::text AS education, v.experience_years, "
-                "v.content_hash, c.name AS company_name, c.source_code, c.inn, c.ogrn, c.kpp, c.site_url, "
+                "v.content_hash, v.embedding_input_hash, a.ner_input, c.name AS company_name, "
+                "c.source_code, c.inn, c.ogrn, c.kpp, c.site_url, "
                 "r.name AS region_name, pc.name AS category, CASE WHEN $2 THEN v.raw_payload END AS raw_payload "
                 "FROM vacancy v JOIN company c ON c.id = v.company_id "
+                "LEFT JOIN vacancy_analysis a ON a.vacancy_id=v.id AND a.pipeline_id=v.model_version "
+                "AND a.content_hash=v.content_hash AND a.ner_id=$3 "
                 "LEFT JOIN region r ON r.code = v.region_code "
                 "LEFT JOIN profession_category pc ON pc.id = v.category_id "
                 "WHERE v.source_id = ANY($1::text[])",
                 list(ids),
                 include_raw,
+                self._active.ner_id,
             )
             reqs = await conn.fetch(
-                "SELECT vacancy_id, requirement_type, text, source_field, span_start, span_end, is_preferred "
-                "FROM vacancy_requirement WHERE vacancy_id = ANY($1::bigint[]) AND extractor_model_id = $2 "
-                "ORDER BY vacancy_id, (source_field <> 'requirements'), span_start",
+                "SELECT r.vacancy_id, requirement_type, text, source_field, span_start, span_end, is_preferred, "
+                "source_item_index, confidence, offset_schema, modality, logical_group, is_representative, r.review "
+                "FROM vacancy_requirement r JOIN vacancy v ON v.id=r.vacancy_id "
+                "WHERE r.vacancy_id = ANY($1::bigint[]) AND r.extractor_model_id = $2 "
+                "AND (r.offset_schema <> 'raw-codepoints-v1' OR EXISTS (SELECT FROM vacancy_analysis a "
+                "WHERE a.vacancy_id=v.id AND a.ner_id=$2 AND a.pipeline_id=v.model_version "
+                "AND a.content_hash=v.content_hash)) "
+                "ORDER BY vacancy_id, (source_field <> 'requirements'), source_item_index, span_start, span_end",
                 [r["id"] for r in rows],
                 self._active.ner_id,
             )
-        by_vacancy: dict[int, list[VacancyRequirement]] = {}
+        by_vacancy: dict[int, list[asyncpg.Record]] = {}
         for req in reqs:
-            by_vacancy.setdefault(req["vacancy_id"], []).append(
-                VacancyRequirement(
-                    RequirementType(req["requirement_type"]),
-                    req["text"],
-                    req["source_field"],
-                    req["span_start"],
-                    req["span_end"],
-                    req["is_preferred"],
-                )
-            )
-        return {r["source_id"]: self._vacancy(r, tuple(by_vacancy.get(r["id"], ()))) for r in rows}
+            by_vacancy.setdefault(req["vacancy_id"], []).append(req)
+        return {r["source_id"]: self._vacancy(r, group_rows(by_vacancy.get(r["id"], ()))) for r in rows}
 
     async def list_regions(self) -> list[Option]:
         """Возвращает регионы с активными вакансиями."""
@@ -205,6 +215,8 @@ class PgVacancyRepository:
             experience_years=row["experience_years"],
             employer=Employer(row["source_code"], row["inn"], row["ogrn"], row["kpp"], row["site_url"]),
             content_hash=bytes(row["content_hash"]),
+            embedding_input_hash=row["embedding_input_hash"] or b"",
+            ner_input=NerInput.from_fields(*row["ner_input"]) if row["ner_input"] is not None else None,
         )
 
     def search_sql(self, query: Embedding, filters: MatchFilters, limit: int) -> tuple[str, list[Any]]:
@@ -256,16 +268,26 @@ class PgVacancyRepository:
         if not ids:
             return {}
         rows = await self._db.pool.fetch(
-            "SELECT v.source_id, v.source_modified_at, v.content_hash, v.is_active, "
-            "(v.is_active AND v.model_version = $2 AND EXISTS ("
-            "SELECT 1 FROM vacancy_embedding e WHERE e.vacancy_id = v.id AND e.model_id = $3)) AS fresh "
-            "FROM vacancy v WHERE v.source_id = ANY($1::text[])",
+            """SELECT v.source_id, v.source_modified_at, v.content_hash, v.is_active,
+            (v.is_active AND v.model_version=$2 AND e.embedding_input_hash=v.embedding_input_hash
+                AND a.content_hash=v.content_hash) AS fresh,
+            e.embedding_input_hash
+            FROM vacancy v LEFT JOIN vacancy_embedding e ON e.vacancy_id=v.id AND e.model_id=$3
+            LEFT JOIN vacancy_analysis a ON a.vacancy_id=v.id AND a.pipeline_id=$2 AND a.ner_id=$4 AND a.bi_id=$3
+            WHERE v.source_id=ANY($1::text[])""",
             list(ids),
             model_version,
             self._active.bi_id,
+            self._active.ner_id,
         )
         return {
-            r["source_id"]: IngestState(r["source_modified_at"], bytes(r["content_hash"]), r["is_active"], r["fresh"])
+            r["source_id"]: IngestState(
+                r["source_modified_at"],
+                bytes(r["content_hash"]),
+                r["is_active"],
+                bool(r["fresh"]),
+                r["embedding_input_hash"],
+            )
             for r in rows
         }
 
@@ -360,11 +382,11 @@ class PgVacancyRepository:
     async def _write(
         self, conn: asyncpg.Connection, batch: list[Vacancy], keep: set[str], run_id: str | None
     ) -> tuple[UpsertResult, dict[str, int]]:
-        refs, fresh = await self._reference_rows(conn, batch)
         existing = {
             r["source_id"]: r
             for r in await conn.fetch(
-                "SELECT id, source_id, source_modified_at, content_hash, model_version, is_active FROM vacancy "
+                "SELECT id, source_id, source_modified_at, content_hash, model_version, is_active, "
+                "raw_payload, embedding_input_hash, updated_at FROM vacancy "
                 "WHERE source_id = ANY($1::text[]) ORDER BY source_id FOR UPDATE",
                 [v.id for v in batch],
             )
@@ -374,52 +396,68 @@ class PgVacancyRepository:
         unchanged: list[Vacancy] = []
         for vac in batch:
             old = existing.get(vac.id)
+            if old is not None and (old["source_modified_at"], old["updated_at"]) > (vac.date_modify, vac.updated_at):
+                unchanged.append(vac)
+                continue
+            if vac.id in keep and (old is None or bytes(old["content_hash"]) != vac.content_hash):
+                raise ConcurrentVacancyUpdateError(f"Анализ вакансии {vac.id} изменился во время импорта")
             if old is None:
                 to_insert.append(vac)
-            elif old["source_modified_at"] > vac.date_modify:
-                unchanged.append(vac)
             elif (
                 old["source_modified_at"] != vac.date_modify
                 or bytes(old["content_hash"]) != vac.content_hash
                 or old["model_version"] != vac.model_version
                 or not old["is_active"]
                 or vac.id not in keep
+                or old["raw_payload"] != vac.raw
             ):
                 to_update.append(vac)
             else:
                 unchanged.append(vac)
         ids: dict[str, int] = {}
+        fresh: dict[str, int] = {}
+        if to_insert or to_update:
+            refs, fresh = await self._reference_rows(conn, [*to_insert, *to_update])
         for rows, sql in ((to_insert, _INSERT_SQL), (to_update, _UPDATE_SQL)):
             if rows:
                 columns = self._columns(rows, refs, existing, keep, run_id)
                 ids.update({r["source_id"]: r["id"] for r in await conn.fetch(sql, *columns)})
         if unchanged:
             await conn.execute(
-                "UPDATE vacancy SET last_seen_at = $2, last_ingestion_id = coalesce($3, last_ingestion_id) "
+                "UPDATE vacancy SET last_seen_at = greatest(last_seen_at, $2), "
+                "last_ingestion_id = coalesce($3, last_ingestion_id) "
                 "WHERE source_id = ANY($1::text[])",
                 [v.id for v in unchanged],
                 max(v.updated_at for v in unchanged),
                 run_id,
             )
         changed = [v for v in (*to_insert, *to_update) if v.id not in keep]
-        if changed:
+        if to_update:
             await conn.execute(
                 """DELETE FROM recommendation_set WHERE user_id IN
                 (SELECT user_id FROM recommendation_item WHERE vacancy_id=ANY($1::bigint[]))""",
-                [ids[v.id] for v in changed],
+                [ids[v.id] for v in to_update],
             )
+        if changed:
             await conn.execute(
                 "DELETE FROM match_cache WHERE vacancy_id=ANY($1::bigint[])", [ids[v.id] for v in changed]
             )
         await self._write_analysis(conn, changed, ids)
         for v in changed:
-            monitoring = getattr(self, "monitoring", None)
-            if monitoring and v.embedding is not None:
-                from app.ml.artifacts import fingerprint
+            monitoring = self.monitoring
+            if monitoring and v.is_active:
                 from app.monitoring.service import features
 
+                vector = v.embedding
+                if vector is None:
+                    stored_vector = await conn.fetchval(
+                        "SELECT embedding::text FROM vacancy_embedding WHERE vacancy_id=$1 AND model_id=$2",
+                        ids[v.id],
+                        self._active.bi_id,
+                    )
+                    vector = vector_from_text(stored_vector)
                 f = features(
-                    v.professional_area, [{"type": r.type.value, "text": r.text} for r in v.requirements], v.embedding
+                    v.professional_area, [{"type": r.type.value, "text": r.text} for r in v.requirements], vector
                 )
                 await conn.execute(
                     """INSERT INTO feature_observation(event_key,source_id,content_hash,pipeline_id,
@@ -433,14 +471,21 @@ class PgVacancyRepository:
                     f,
                 )
             await conn.execute(
-                """INSERT INTO vacancy_analysis(vacancy_id,pipeline_id,content_hash,ner_id,bi_id)
-                VALUES($1,$2,$3,$4,$5) ON CONFLICT(vacancy_id,pipeline_id)
-                DO UPDATE SET content_hash=excluded.content_hash""",
+                """INSERT INTO vacancy_analysis(vacancy_id,pipeline_id,content_hash,ner_id,bi_id,
+                ner_input_hash,ner_runtime_version,ner_input,embedding_input_hash)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(vacancy_id,pipeline_id)
+                DO UPDATE SET content_hash=excluded.content_hash,ner_input_hash=excluded.ner_input_hash,
+                ner_runtime_version=excluded.ner_runtime_version,ner_input=excluded.ner_input,
+                embedding_input_hash=excluded.embedding_input_hash""",
                 ids[v.id],
                 v.model_version,
                 v.content_hash,
                 self._active.ner_id,
                 self._active.bi_id,
+                v.ner_input.digest if v.ner_input is not None and not v.ner_input.empty else None,
+                self._active.ner_runtime_version if v.ner_input is not None else None,
+                [v.ner_input.requirements_raw, v.ner_input.skills_raw] if v.ner_input is not None else None,
+                v.embedding_input_hash,
             )
         return UpsertResult(len(to_insert), len(to_update), len(unchanged)), fresh
 
@@ -534,6 +579,7 @@ class PgVacancyRepository:
                 "is_active": vac.is_active,
                 "closed_at": closed,
                 "content_hash": vac.content_hash,
+                "embedding_input_hash": vac.embedding_input_hash,
                 "raw_payload": _json(sanitize(dict(vac.raw))),
                 "source_fields": _json([{"label": f.label, "value": sanitize(f.value)} for f in vac.source_fields]),
                 "model_version": old["model_version"] if kept and old is not None else vac.model_version,
@@ -553,41 +599,39 @@ class PgVacancyRepository:
             all_ids,
             self._active.ner_id,
         )
-        flat = [(ids[v.id], r) for v in rows for r in v.requirements]
-        if flat:
-            await conn.execute(
-                "INSERT INTO vacancy_requirement (vacancy_id, requirement_type, is_preferred, extractor_model_id, "
-                "text, source_field, span_start, span_end) "
-                "SELECT t.vid, t.rtype, t.pref, $1, t.text, t.field, t.s, t.e "
-                "FROM unnest($2::bigint[], $3::text[], $4::boolean[], $5::text[], $6::text[], $7::int[], $8::int[]) "
-                "AS t(vid, rtype, pref, text, field, s, e) ORDER BY t.vid, t.field DESC, t.s",
-                self._active.ner_id,
-                [vid for vid, _ in flat],
-                [r.type.value for _, r in flat],
-                [r.is_preferred for _, r in flat],
-                [sanitize(r.text) for _, r in flat],
-                [r.source_field for _, r in flat],
-                [r.span_start for _, r in flat],
-                [r.span_end for _, r in flat],
-            )
+        await conn.executemany(
+            f"""INSERT INTO vacancy_requirement ({INSERT_COLUMNS})
+            SELECT $1,$2,{SELECT_COLUMNS} FROM jsonb_to_recordset($3) AS r({RECORD_COLUMNS})""",  # noqa: S608
+            [(ids[v.id], self._active.ner_id, serialize_occurrences(v.requirements)) for v in rows if v.requirements],
+        )
         with_vector = [v for v in rows if v.embedding is not None and v.is_active]
-        with_ids = {v.id for v in with_vector}
-        without = [ids[v.id] for v in rows if v.id not in with_ids]
-        if without:
-            await conn.execute("DELETE FROM vacancy_embedding WHERE vacancy_id = ANY($1::bigint[])", without)
+        reused = [ids[v.id] for v in rows if v.embedding is None and v.is_active]
+        if reused:
+            present = await conn.fetchval(
+                """SELECT count(*) FROM vacancy_embedding e JOIN vacancy v ON v.id=e.vacancy_id
+                WHERE v.id=ANY($1::bigint[]) AND e.model_id=$2 AND e.embedding_input_hash=v.embedding_input_hash""",
+                reused,
+                self._active.bi_id,
+            )
+            if present != len(reused):
+                raise RuntimeError("Вектор вакансии изменился во время анализа; повторите пакет")
         if with_vector:
             vectors = [v.embedding for v in with_vector if v.embedding is not None]
             await conn.execute(
-                "INSERT INTO vacancy_embedding (vacancy_id, model_id, dim, embedding, content_hash) "
-                "SELECT t.vid, $1, t.dim, t.emb::halfvec, t.hash "
-                "FROM unnest($2::bigint[], $3::int[], $4::text[], $5::bytea[]) AS t(vid, dim, emb, hash) "
+                "INSERT INTO vacancy_embedding (vacancy_id, model_id, dim, embedding, content_hash, "
+                "embedding_input_hash) "
+                "SELECT t.vid, $1, t.dim, t.emb::halfvec, t.hash, t.embedding_hash "
+                "FROM unnest($2::bigint[], $3::int[], $4::text[], $5::bytea[], $6::bytea[]) "
+                "AS t(vid, dim, emb, hash, embedding_hash) "
                 "ORDER BY t.vid ON CONFLICT (vacancy_id, model_id) DO UPDATE SET dim = EXCLUDED.dim, "
-                "embedding = EXCLUDED.embedding, content_hash = EXCLUDED.content_hash, created_at = now()",
+                "embedding = EXCLUDED.embedding, content_hash = EXCLUDED.content_hash, "
+                "embedding_input_hash = EXCLUDED.embedding_input_hash, created_at = now()",
                 self._active.bi_id,
                 [ids[v.id] for v in with_vector],
                 [len(vec) for vec in vectors],
                 [vector_to_text(vec) for vec in vectors],
-                [v.content_hash for v in with_vector],
+                [legacy_content_hash(v.title, v.requirements_section, v.duties_section) for v in with_vector],
+                [v.embedding_input_hash for v in with_vector],
             )
 
     async def _close(self, conn: asyncpg.Connection, rows: list[asyncpg.Record]) -> int:

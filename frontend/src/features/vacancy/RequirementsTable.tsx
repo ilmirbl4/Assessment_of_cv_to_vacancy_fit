@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import type { Requirement } from '../../api/types';
+import type { NerSources, Requirement } from '../../api/types';
 import { Alert } from '../../components/ui/Alert';
 import { Card } from '../../components/ui/Card';
 import { StatusBadge } from '../../components/ui/StatusBadge';
@@ -17,8 +17,14 @@ const rowTint: Record<Requirement['status'], string | false> = {
  * Цитата — фраза резюме, которой кросс-энкодер покрывает требование.
  * @param requirements требования с вердиктом и цитатой
  */
-export function RequirementsTable({ requirements }: { requirements: Requirement[] }) {
-  const hasGaps = requirements.some((r) => r.status !== 'covered');
+export function RequirementsTable({
+  requirements,
+  sources,
+}: {
+  requirements: Requirement[];
+  sources?: NerSources | null;
+}) {
+  const hasGaps = requirements.some((r) => r.evaluated !== false && r.status !== 'covered');
   if (requirements.length === 0) {
     return (
       <Card title="Требования вакансии">
@@ -41,27 +47,63 @@ export function RequirementsTable({ requirements }: { requirements: Requirement[
           </tr>
         </thead>
         <tbody>
-          {requirements.map((r) => (
-            <tr key={r.number} className={cn(rowTint[r.status])}>
-              <Td className="tabular">{r.number}</Td>
-              <Td data-user-content>{r.text}</Td>
-              <Td>
-                {r.resume_quote ? (
-                  <q data-user-content className="line-clamp-3 text-text-muted" title={r.resume_quote}>
-                    {r.resume_quote}
-                  </q>
-                ) : (
-                  <span className="text-text-muted">
-                    <span aria-hidden="true">—</span>
-                    <span className="sr-only">Подходящей фразы в резюме нет</span>
-                  </span>
-                )}
-              </Td>
-              <Td>
-                <StatusBadge kind={r.status} />
-              </Td>
-            </tr>
-          ))}
+          {requirements.map((r) => {
+            const reviewBlocks = [...new Set(r.occurrences?.flatMap((occ) => occ.review ? [occ.review.text] : []))];
+            const unevaluatedLabel = r.modality === 'NOT_REQUIRED'
+              ? 'Необязательное'
+              : r.modality === 'UNSPECIFIED' ? 'Условие требует уточнения' : 'Не оценивалось';
+            return (
+              <tr key={r.number} className={cn(r.evaluated !== false && rowTint[r.status])}>
+                <Td className="tabular">{r.number}</Td>
+                <Td data-user-content>
+                  {r.text}
+                  {reviewBlocks.map((block) => (
+                    <q key={block} className="mt-1 block whitespace-pre-wrap text-sm text-text-muted">{block}</q>
+                  ))}
+                  {sources && r.occurrences?.some((occ) => occ.offset_schema === 'raw-codepoints-v1') ? (
+                    <details className="mt-1 text-sm text-text-muted">
+                      <summary className="cursor-pointer">Вхождения в вакансии</summary>
+                      <ul className="mt-1 space-y-1">
+                        {r.occurrences.map((occ) => {
+                          const index = occ.source_item_index;
+                          const raw = occ.source_field === 'skills' && index !== null
+                            ? sources.skills_raw[index]
+                            : sources.requirements_raw;
+                          const quote = Array.from(raw).slice(occ.span_start, occ.span_end).join('');
+                          return (
+                            <li key={JSON.stringify([occ.source_field, index, occ.span_start, occ.span_end])}>
+                              {index === null ? 'Требования' : `Навыки, пункт ${index + 1}`}{' '}
+                              <q className="whitespace-pre-wrap">{quote}</q>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </details>
+                  ) : null}
+                </Td>
+                <Td>
+                  {r.resume_quote ? (
+                    <q data-user-content className="line-clamp-3 text-text-muted" title={r.resume_quote}>
+                      {r.resume_quote}
+                    </q>
+                  ) : (
+                    <span className="text-text-muted">
+                      <span aria-hidden="true">—</span>
+                      {r.evaluated !== false ? (
+                        <span className="sr-only">Подходящей фразы в резюме нет</span>
+                      ) : null}
+                    </span>
+                  )}
+                </Td>
+                <Td>
+                  {reviewBlocks.length > 0
+                    ? 'Требует ручной проверки'
+                    : r.evaluated === false ? unevaluatedLabel : <StatusBadge kind={r.status} />}
+                  {r.modality === 'PREFERRED' ? <div className="text-sm text-text-muted">Желательное</div> : null}
+                </Td>
+              </tr>
+            );
+          })}
         </tbody>
       </Table>
       {hasGaps ? (

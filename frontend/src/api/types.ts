@@ -53,6 +53,7 @@ export interface VacancyCard {
   region_name: string;
   published_at: string;
   match_percent: number;
+  coverage_partial?: boolean;
 }
 
 export interface MatchPage {
@@ -68,12 +69,41 @@ export interface MatchPage {
 
 /** Вердикт кросс-энкодера по паре «требование — фраза резюме». */
 export type RequirementStatus = 'covered' | 'partially_covered' | 'not_covered';
+export type Modality = 'REQUIRED' | 'PREFERRED' | 'NOT_REQUIRED' | 'UNSPECIFIED';
+
+export interface RequirementReview {
+  reason: string;
+  text: string;
+  start_char: number;
+  end_char: number;
+}
+
+export interface RequirementOccurrence {
+  source_field: 'requirements' | 'duties' | 'skills';
+  source_item_index: number | null;
+  span_start: number;
+  span_end: number;
+  offset_schema: 'normalized-codepoints-v1' | 'raw-codepoints-v1';
+  type: string;
+  confidence: number | null;
+  modality: Modality | null;
+  review?: RequirementReview | null;
+}
+
+export interface NerSources {
+  requirements_raw: string;
+  skills_raw: string[];
+}
+
 export interface Requirement {
   number: number;
   text: string;
   status: RequirementStatus;
   /** Фраза резюме, которой кросс-энкодер покрывает требование; null для `not_covered`. */
   resume_quote: string | null;
+  evaluated?: boolean;
+  modality?: Modality | null;
+  occurrences?: RequirementOccurrence[];
 }
 
 export interface VacancyDetail extends Omit<VacancyCard, 'match_percent'> {
@@ -83,6 +113,9 @@ export interface VacancyDetail extends Omit<VacancyCard, 'match_percent'> {
   is_favorite: boolean;
   source_fields: { label: string; value: string }[];
   requirements: Requirement[];
+  ner_sources?: NerSources | null;
+  coverage_partial?: boolean;
+  has_ready_resume?: boolean;
 }
 
 export interface FavoriteItem {

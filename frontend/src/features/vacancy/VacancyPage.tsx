@@ -114,7 +114,7 @@ export function VacancyPage() {
             ) : null}
           </Card>
 
-          {v.match_percent === null ? (
+          {!(v.has_ready_resume ?? v.match_percent !== null) ? (
             <Alert
               variant="info"
               actions={<ButtonLink to="/profile">Загрузить резюме</ButtonLink>}
@@ -124,9 +124,17 @@ export function VacancyPage() {
                 Загрузите резюме, чтобы увидеть, какие требования вы покрываете
               </span>
             </Alert>
-          ) : (
-            <RequirementsTable requirements={v.requirements} />
-          )}
+          ) : null}
+          {v.coverage_partial ? (
+            <Alert variant="warning">
+              {v.match_percent === null
+                ? 'Для этой вакансии процент соответствия не рассчитан. Условия требуют ручной проверки.'
+                : 'Оценка частичная. Процент рассчитан по проверяемым условиям.'}
+            </Alert>
+          ) : null}
+          {v.has_ready_resume || v.match_percent !== null || v.coverage_partial ? (
+            <RequirementsTable requirements={v.requirements} sources={v.ner_sources} />
+          ) : null}
 
           <Card title="Описание вакансии">
             <dl className="divide-y divide-border">
