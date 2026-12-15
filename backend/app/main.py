@@ -69,6 +69,9 @@ def create_app(
             if container:
                 await container.tasks.shutdown()
                 container.ml._executor.shutdown(wait=True)
+                close_ner = getattr(container.ml.extractor, "close", None)
+                if close_ner is not None:
+                    await asyncio.to_thread(close_ner)
             await database.close()
 
     docs = settings.docs_enabled

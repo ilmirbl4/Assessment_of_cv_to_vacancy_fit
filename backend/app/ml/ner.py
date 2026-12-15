@@ -16,8 +16,8 @@ class FridaRequirementExtractor:
     def __init__(self, path: str, threads: int, settings: Settings) -> None:
         """Load a BIO export; label order comes from config.json."""
         inference = dict(
-            max_tokens=settings.ml_ner_max_tokens,
-            overlap_tokens=settings.ml_ner_overlap,
+            max_tokens=(settings.ml_ner_max_tokens or 512),
+            overlap_tokens=(128 if settings.ml_ner_overlap is None else settings.ml_ner_overlap),
             batch_size=settings.ml_ner_batch_size,
         )
         model_version, self.config = identity("ner", path, inference, settings.ml_manifest_path)

@@ -417,10 +417,10 @@ def test_BAK_01_rotate_and_restore(ready, tmp_path, record_property):
 def test_COL_13_scheduler_observes_virtual_deadline(make_stand):
     with make_stand(overrides={"collector_enabled": True, "collector_tick_s": 0.02}) as stand:
         due = stand.sql("SELECT next_collection_at FROM pipeline_state")
-        assert due == NOW + timedelta(hours=6)
+        assert due == NOW + timedelta(hours=48)
         package = Path(stand.settings.incremental_vacancies_dir) / "scheduled.json"
         package.write_text(json.dumps({"vacancies": [vacancy(1, prefix="scheduled")]}))
-        stand.clock.advance(minutes=359)
+        stand.clock.advance(minutes=2879)
         assert not stand.sql("SELECT EXISTS(SELECT FROM vacancy WHERE source_id='scheduled001')")
         stand.clock.advance(minutes=1)
         eventually(
@@ -430,7 +430,7 @@ def test_COL_13_scheduler_observes_virtual_deadline(make_stand):
         )
         eventually(
             lambda: stand.sql("SELECT next_collection_at FROM pipeline_state"),
-            lambda value: value == due + timedelta(hours=6),
+            lambda value: value == due + timedelta(hours=48),
             timeout=5,
         )
 

@@ -72,13 +72,15 @@ class Settings(BaseSettings):
     ml_partial_threshold: float = 0.45
     ml_cross_encoder_path: str = "/models/mmarco-mMiniLMv2-L12-H384-v1"
     ml_bi_encoder_path: str = "/models/USER-bge-m3"
-    ml_ner_path: str = "/models/rubert-mini-frida-ner"
+    ml_ner_path: str = "/models/gliner-n13"
+    ml_ner_python: str = "/opt/ner/bin/python"
+    ml_ner_threads: int = Field(default=4, ge=1, le=4)
     ml_torch_threads: int = 2
     ml_batch_size: int = Field(default=64, ge=1)
     ml_cross_encoder_workers: int = Field(default=4, ge=1, le=4)
     trudvsem_base_url: str = "https://opendata.trudvsem.ru/api/v1"
     collector_enabled: bool = True
-    collector_incremental_interval_min: int = 360
+    collector_incremental_interval_min: int = 2880
     collector_full_run_time: str = "03:00"
     collector_workers: int = Field(default=4, ge=1, le=4)
     collector_industries: str = ""
@@ -89,9 +91,9 @@ class Settings(BaseSettings):
     ml_encoder_overlap: int = Field(default=64, ge=0)
     ml_encoder_batch_size: int = Field(default=2, ge=1)
     ml_encoder_short_batch_size: int = Field(default=24, ge=1)
-    ml_ner_max_tokens: int = Field(default=512, ge=8)
-    ml_ner_overlap: int = Field(default=128, ge=0)
-    ml_ner_batch_size: int = Field(default=8, ge=1)
+    ml_ner_max_tokens: int | None = Field(default=None, ge=8)
+    ml_ner_overlap: int | None = Field(default=None, ge=0)
+    ml_ner_batch_size: int = Field(default=1, ge=1)
     ml_max_pending: int = Field(default=12, ge=1)
     ml_manifest_path: str = "/models/manifest.json"
     collector_source: Literal["api", "json"] = "json"
@@ -138,8 +140,8 @@ class Settings(BaseSettings):
         if self.app_env == "production":
             if not self.postgres_password or not self.cookie_secure or not self.public_base_url.startswith("https://"):
                 raise ValueError("Production требует пароль БД, COOKIE_SECURE=true и HTTPS PUBLIC_BASE_URL")
-            if self.collector_source != "api" or self.collector_incremental_interval_min > 1440:
-                raise ValueError("Production требует API-сбор с интервалом не более 24 часов")
+            if self.collector_source != "api" or self.collector_incremental_interval_min > 2880:
+                raise ValueError("Production требует API-сбор с интервалом не более 48 часов")
             if (
                 not self.admin_email
                 or len(self.admin_password) < 12

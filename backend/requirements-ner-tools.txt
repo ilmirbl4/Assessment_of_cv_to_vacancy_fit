@@ -1,0 +1,2 @@
+-r requirements-ner.txt
+onnx==1.23.2

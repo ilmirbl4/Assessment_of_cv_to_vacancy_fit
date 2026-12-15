@@ -23,6 +23,10 @@ files = ["app"]
 module = ["sklearn", "sklearn.*", "scipy", "scipy.*", "docx", "docx.*", "pypdf", "pypdf.*", "sentence_transformers", "sentence_transformers.*", "torch", "razdel", "asyncpg", "asyncpg.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["gliner", "gliner.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 junit_family = "xunit1"

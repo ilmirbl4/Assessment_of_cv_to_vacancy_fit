@@ -22,7 +22,6 @@ services:
       - runtime:/runtime
     stop_grace_period: 120s
     mem_limit: 6g
-    cpus: 4
     logging: &logging
       driver: json-file
       options: {max-size: "10m", max-file: "3"}

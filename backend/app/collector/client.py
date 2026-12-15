@@ -88,13 +88,15 @@ class Stats:
 
     requests: int = 0
     retries: int = 0
+    http_seconds: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    def add(self, requests_: int = 0, retries: int = 0) -> None:
+    def add(self, requests_: int = 0, retries: int = 0, seconds: float = 0) -> None:
         """Увеличивает счётчики."""
         with self.lock:
             self.requests += requests_
             self.retries += retries
+            self.http_seconds += seconds
 
 
 class ApiClient:
@@ -127,11 +129,14 @@ class ApiClient:
         last_error: Exception | None = None
         for attempt in range(1, self.max_attempts + 1):
             self.stats.add(requests_=1)
+            start = time.perf_counter()
             try:
                 resp = self._http.get(url, params=params)
             except (httpx.TimeoutException, httpx.TransportError) as exc:
+                self.stats.add(seconds=time.perf_counter() - start)
                 last_error = exc
             else:
+                self.stats.add(seconds=time.perf_counter() - start)
                 if resp.status_code == 429 or resp.status_code >= 500:
                     last_error = ApiError(f"HTTP {resp.status_code}")
                     if resp.status_code == 500 and params and _beyond_window(params):

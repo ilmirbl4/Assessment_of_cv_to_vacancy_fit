@@ -7,13 +7,17 @@ import contextlib
 import logging
 from typing import Any
 
-from app.bootstrap.rebuild import apply_staged, backfill_requirement_vectors, rebuild
+from app.bootstrap.rebuild import apply_staged, rebuild, stage_resumes
 from app.container import build_container
 from app.db.migrate import migrate, require_migrated
 from app.ml.factory import model_specs
 
 log = logging.getLogger(__name__)
 BOOTSTRAP_LOCK = 7204117011
+
+
+class PipelineActivationRequiredError(RuntimeError):
+    """The current database needs an explicit model transition."""
 
 
 async def bootstrap(app: Any, database: Any, settings: Any, **overrides: Any) -> Any:
@@ -41,22 +45,38 @@ async def bootstrap(app: Any, database: Any, settings: Any, **overrides: Any) ->
             if not await lock.fetchval("SELECT pg_try_advisory_lock($1)", BOOTSTRAP_LOCK):
                 raise RuntimeError("Другая копия backend уже подготавливает эту БД")
             try:
+                current = await database.pool.fetchval("SELECT pipeline_id FROM pipeline_state")
+                existing = await database.pool.fetchval("SELECT EXISTS(SELECT FROM vacancy)")
+                initial_target = await database.pool.fetchval(
+                    "SELECT metadata->>'initial_pipeline' FROM processing_job WHERE id='initial-pipeline'"
+                )
+                if (
+                    existing
+                    and current != container.pipeline_id
+                    and not (current is None and initial_target == container.pipeline_id)
+                ):
+                    raise PipelineActivationRequiredError(
+                        "Новый pipeline требует явных команд pipeline_n13 backfill и activate"
+                    )
                 await container.collection.recover()
-                old = await container.repos.models.stage(model_specs(container.ml, settings))
-                await database.pool.execute("UPDATE pipeline_state SET phase='checking',error=NULL,updated_at=now()")
-                app.state.bootstrap["phase"] = "checking"
-                job = await rebuild(container, old, container.pipeline_id)
+                await container.repos.models.stage(model_specs(container.ml, settings))
+                job = "rebuild:" + container.pipeline_id
                 container.monitoring.reference_id = __import__("json").loads(
                     (__import__("pathlib").Path(settings.monitoring_reference_path) / "manifest.json").read_text()
                 )["reference_id"]
                 initialized = await database.pool.fetchval("SELECT initial_complete FROM pipeline_state")
-                existing = await database.pool.fetchval("SELECT count(*) FROM vacancy")
                 # A proven successful legacy import may be adopted, a half-written import may not.
                 legacy = await database.pool.fetchval("SELECT EXISTS(SELECT FROM ingestion_run WHERE status='success')")
                 if not initialized and existing and legacy:
                     await database.pool.execute("UPDATE pipeline_state SET initial_complete=true")
                     initialized = True
                 if not initialized:
+                    await database.pool.execute(
+                        """INSERT INTO processing_job(id,kind,metadata) VALUES(
+                        'initial-pipeline','initial',jsonb_build_object('initial_pipeline',$1::text))
+                        ON CONFLICT(id) DO NOTHING""",
+                        container.pipeline_id,
+                    )
                     await database.pool.execute("UPDATE pipeline_state SET phase='initial'")
                     await container.controller.start(initial=True, full=settings.collector_source == "api")
                     if not container.controller.current:
@@ -67,9 +87,11 @@ async def bootstrap(app: Any, database: Any, settings: Any, **overrides: Any) ->
                     initialized = await database.pool.fetchval("SELECT initial_complete FROM pipeline_state")
                     if not initialized:
                         raise RuntimeError("Первоначальный импорт не подтвердил готовность корпуса")
-                await backfill_requirement_vectors(container, job)
                 await container.monitoring.prepare_reference(job)
-                await apply_staged(container, job, container.pipeline_id)
+                if current != container.pipeline_id:
+                    job = await rebuild(container, container.pipeline_id, limit=0)
+                    await stage_resumes(container)
+                    await apply_staged(container, job, container.pipeline_id)
                 await container.resumes.recover_stuck()
                 app.state.bootstrap.update(phase="ready", matching_ready=True, error=None)
                 if settings.collector_enabled:
@@ -79,6 +101,8 @@ async def bootstrap(app: Any, database: Any, settings: Any, **overrides: Any) ->
                 await lock.execute("SELECT pg_advisory_unlock($1)", BOOTSTRAP_LOCK)
     except asyncio.CancelledError:
         raise
+    except PipelineActivationRequiredError as exc:
+        app.state.bootstrap.update(phase="failed", error=str(exc), matching_ready=False)
     except Exception as exc:
         log.exception("Bootstrap failed")
         # Errors intentionally contain no connection string or secrets.

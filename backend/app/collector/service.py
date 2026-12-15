@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
+from time import perf_counter
 from typing import Any
 
 from app.collector.client import ApiClient
@@ -107,6 +108,7 @@ class CollectionService:
         return next(r for r in finished if r.id == run.id)
 
     async def _execute(self, run: CollectionRun) -> None:
+        start = perf_counter()
         loop = asyncio.get_running_loop()
         counters = {"new": 0, "updated": 0, "unchanged": 0, "errors": 0, "received": 0}
         seen: set[str] = set()
@@ -138,6 +140,14 @@ class CollectionService:
             try:
                 crawl = await asyncio.to_thread(crawler.run, run.snapshot_at, run.modified_from)
             finally:
+                log.info(
+                    "Vacancy API: run_id=%s requests=%s retries=%s http_seconds=%.3f crawl_seconds=%.3f",
+                    run.id,
+                    client.stats.requests,
+                    client.stats.retries,
+                    client.stats.http_seconds,
+                    perf_counter() - start,
+                )
                 client.close()
             if not self._settings.collector_industry_list and len(seen) < crawl.api_total:
                 crawl.complete = False

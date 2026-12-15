@@ -53,3 +53,13 @@ def content_hash(title: str, requirements: str, duties: str) -> bytes:
     return hashlib.sha256(
         json.dumps([title, requirements, duties], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     ).digest()
+
+
+def embedding_input_hash(title: str, requirements: str, duties: str) -> bytes:
+    """Fingerprint exactly what the vacancy encoder receives."""
+    return hashlib.sha256(vacancy_embedding_text(title, requirements, duties).encode("utf-8")).digest()
+
+
+def analysis_input_hash(title: str, requirements: str, duties: str, ner_digest: bytes) -> bytes:
+    """Fingerprint the exact NER pair and embedding text, independent of source timestamps."""
+    return hashlib.sha256(embedding_input_hash(title, requirements, duties) + ner_digest).digest()

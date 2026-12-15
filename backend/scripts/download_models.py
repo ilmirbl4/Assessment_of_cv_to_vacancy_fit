@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
 
 
 def digest(path):
@@ -22,10 +24,13 @@ def main():
     parser.add_argument(
         "--refresh-manifest", action="store_true", help="Explicitly register an intentionally replaced export"
     )
+    parser.add_argument("--legacy-frida", action="store_true", help="Also verify archived Frida for rollback")
     args = parser.parse_args()
     manifest_path = ROOT / "models/manifest.json"
     manifest = json.loads(manifest_path.read_text())
     for name, entry in manifest["models"].items():
+        if name == "rubert-mini-frida-ner" and not args.legacy_frida:
+            continue
         folder = ROOT / "models" / name
         if args.refresh_manifest:
             from app.ml.artifacts import artifact_files
@@ -60,6 +65,10 @@ def main():
     if args.refresh_manifest:
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
         print("Manifest updated; commit it with the model release metadata")
+    from app.ml.ner_manifest import load_manifest
+
+    version, _ = load_manifest(ROOT / "models/gliner-n13")
+    print("Verified gliner-n13", version)
 
 
 if __name__ == "__main__":

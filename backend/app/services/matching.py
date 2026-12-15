@@ -21,6 +21,7 @@ from app.domain.models import (
     MatchingEvent,
     MatchResult,
     MatchRun,
+    RequirementStatus,
     RequirementVerdict,
     Resume,
     ResumeStatus,
@@ -60,6 +61,7 @@ class VacancyDetailData:
     is_favorite: bool
     match_percent: int | None
     verdicts: tuple[RequirementVerdict, ...]
+    has_ready_resume: bool = False
 
 
 def validate_filters(filters: MatchFilters, available_regions: set[str]) -> None:
@@ -161,7 +163,7 @@ class MatchingService:
             ordered = [vacancies[c.id] for c in candidates if c.id in vacancies]
             scores = {c.id: c.score for c in candidates}
             ranked = await self._rank_cached(ordered, resume, scores)
-            results = tuple(result for result in ranked if result.match_percent > 0)
+            results = tuple(result for result in ranked if (result.match_percent or 0) > 0)
             now = self._clock.now()
             run = MatchRun(str(uuid.uuid4()), user.id, resume.id, now, filters, results, top_n)
             await self._repos.match_runs.save_current(run)
@@ -170,7 +172,7 @@ class MatchingService:
             db = self._repos.match_runs._db
             await db.pool.execute("UPDATE matching_event SET pipeline_id=$2 WHERE run_id=$1", run.id, self._pipeline_id)
             # One deterministic pair per run avoids treating all correlated pairs as independent samples.
-            verdicts = [v for r in ranked for v in r.verdicts]
+            verdicts = [v for r in ranked for v in r.verdicts if v.requirement is None or v.requirement.should_score]
             if verdicts:
                 import hashlib
 
@@ -207,7 +209,7 @@ class MatchingService:
                 self._ml.resume_model_version,
             )
             prepared.update({f["text"]: f["embedding"] for f in (fragments or [])})
-            texts = {r.text for v in missing for r in v.requirements}
+            texts = {r.text for v in missing for r in v.requirements if r.should_score}
             vectors = await self._repos.vacancies.get_requirement_vectors(texts)
             if len(vectors) != len(texts):
                 raise RuntimeError("Не подготовлены векторы требований вакансий")
@@ -231,7 +233,7 @@ class MatchingService:
             )
         results = [restore(v, cached[v.id]["result"]) for v in vacancies if v not in missing] + computed
         dates = {v.id: v.published_at.toordinal() for v in vacancies}
-        results.sort(key=lambda r: (-r.match_percent, -dates[r.vacancy_id], r.vacancy_id))
+        results.sort(key=lambda r: (-(r.match_percent or 0), -dates[r.vacancy_id], r.vacancy_id))
         return tuple(replace(r, retrieval_score=scores.get(r.vacancy_id, 0)) for r in results[:MAX_RESULTS])
 
     async def current(self, user: User, page: int) -> MatchPageData:
@@ -247,13 +249,17 @@ class MatchingService:
 
     async def _page(self, run: MatchRun, page: int) -> MatchPageData:
         # Older saved runs can still contain zero-coverage vacancies.
-        run = replace(run, results=tuple(result for result in run.results if result.match_percent > 0))
+        run = replace(run, results=tuple(result for result in run.results if (result.match_percent or 0) > 0))
         total = len(run.results)
         total_pages = math.ceil(total / PAGE_SIZE)
         safe = min(max(page, 1), max(total_pages, 1))
         chunk = run.results[(safe - 1) * PAGE_SIZE : safe * PAGE_SIZE]
         vacancies = await self._repos.vacancies.get_many([r.vacancy_id for r in chunk])
-        items = [(vacancies[r.vacancy_id], r.match_percent) for r in chunk if r.vacancy_id in vacancies]
+        items = [
+            (vacancies[r.vacancy_id], r.match_percent)
+            for r in chunk
+            if r.vacancy_id in vacancies and r.match_percent is not None
+        ]
         return MatchPageData(run, safe, total_pages, items)
 
     # ---------- вакансия ----------
@@ -277,14 +283,25 @@ class MatchingService:
         favorite = await self._repos.favorites.exists(user.id, vacancy_id)
         resume = await self._repos.resumes.get(user.id)
         if resume is None or resume.status != ResumeStatus.READY:
-            return VacancyDetailData(vacancy, favorite, None, ())
+            return VacancyDetailData(
+                vacancy,
+                favorite,
+                None,
+                tuple(
+                    RequirementVerdict(i, req.text, RequirementStatus.NOT_COVERED, None, req)
+                    for i, req in enumerate(vacancy.requirements, 1)
+                ),
+            )
         run = await self._repos.match_runs.get_current(user.id)
         if run is not None and run.resume_id == resume.id:
             stored = next((r for r in run.results if r.vacancy_id == vacancy_id), None)
-            if stored is not None:
-                return VacancyDetailData(vacancy, favorite, stored.match_percent, stored.verdicts)
+            if stored is not None and len(stored.verdicts) == len(vacancy.requirements):
+                pairs = tuple(zip(stored.verdicts, vacancy.requirements, strict=True))
+                if all(verdict.requirement == replace(req, occurrences=()) for verdict, req in pairs):
+                    verdicts = tuple(replace(verdict, requirement=req) for verdict, req in pairs)
+                    return VacancyDetailData(vacancy, favorite, stored.match_percent, verdicts, True)
         result = (await self._rank_cached([vacancy], resume, {}))[0]
-        return VacancyDetailData(vacancy, favorite, result.match_percent, result.verdicts)
+        return VacancyDetailData(vacancy, favorite, result.match_percent, result.verdicts, True)
 
     # ---------- избранное ----------
 

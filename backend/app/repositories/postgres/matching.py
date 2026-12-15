@@ -18,13 +18,12 @@ from app.domain.models import (
     MatchingEvent,
     MatchResult,
     MatchRun,
-    RequirementType,
     RequirementVerdict,
-    VacancyRequirement,
 )
 from app.repositories.errors import AlreadyExistsError
 from app.repositories.postgres._mapping import status_from_db, status_to_db
 from app.repositories.postgres.registry import ActiveModels
+from app.repositories.postgres.requirement_rows import occurrence_from_row
 
 
 class PgFavoriteRepository:
@@ -132,20 +131,27 @@ class PgMatchRunRepository:
                     list(range(1, len(results) + 1)),
                     [r.vacancy_id for r in results],
                     [r.retrieval_score for r in results],
-                    [min(1.0, max(0.0, r.coverage_score)) for r in results],
+                    [min(1.0, max(0.0, r.coverage_score or 0.0)) for r in results],
                     [r.match_percent for r in results],
                 )
-            rows = [(r.vacancy_id, v) for r in results for v in r.verdicts if v.requirement is not None]
+            rows = [
+                (r.vacancy_id, v)
+                for r in results
+                for v in r.verdicts
+                if v.requirement is not None and v.requirement.should_score
+            ]
             if rows:
                 await conn.execute(
                     "INSERT INTO requirement_coverage (resume_id, requirement_id, model_id, status, score, "
                     "best_fragment_id, computed_at) "
                     "SELECT $1, q.id, $2, t.status, least(1, greatest(0, t.score)), f.id, $3 "
-                    "FROM unnest($4::text[], $5::text[], $6::int[], $7::int[], $8::text[], $9::real[], $10::int[]) "
-                    "AS t(source_id, field, s, e, status, score, ord) "
+                    "FROM unnest($4::text[], $5::text[], $6::int[], $7::int[], $8::text[], "
+                    "$9::real[], $10::int[], $12::int[]) "
+                    "AS t(source_id, field, s, e, status, score, ord, item_index) "
                     "JOIN vacancy v ON v.source_id = t.source_id "
                     "JOIN vacancy_requirement q ON q.vacancy_id = v.id AND q.extractor_model_id = $11 "
                     "AND q.source_field = t.field AND q.span_start = t.s AND q.span_end = t.e "
+                    "AND q.is_representative AND q.source_item_index IS NOT DISTINCT FROM t.item_index "
                     "LEFT JOIN resume_fragment f ON f.resume_id = $1 AND f.ord = t.ord "
                     "ON CONFLICT (resume_id, requirement_id, model_id) DO UPDATE SET status = EXCLUDED.status, "
                     "score = EXCLUDED.score, best_fragment_id = EXCLUDED.best_fragment_id, "
@@ -161,6 +167,7 @@ class PgMatchRunRepository:
                     [v.score for _, v in rows],
                     [v.fragment_ord for _, v in rows],
                     ner_id,
+                    [v.requirement.source_item_index for _, v in rows if v.requirement],
                 )
             if results:
                 await conn.execute(
@@ -176,7 +183,7 @@ class PgMatchRunRepository:
 
     async def get_current(self, user_id: str) -> MatchRun | None:
         """Восстанавливает выдачу одним запросом (``db_design.md``, разд. 8.5)."""
-        async with self._db.pool.acquire() as conn:
+        async with self._db.pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
             head = await conn.fetchrow(
                 "SELECT run_id, resume_id, filters, candidates_k, computed_at, cross_encoder_id "
                 "FROM recommendation_set WHERE user_id = $1",
@@ -187,12 +194,15 @@ class PgMatchRunRepository:
             rows = await conn.fetch(
                 "SELECT i.rank, v.source_id, i.match_percent, i.coverage_score, i.retrieval_score, "
                 "r.requirement_type, r.text, r.source_field, r.span_start, r.span_end, r.is_preferred, "
+                "r.source_item_index, r.confidence, r.modality, r.offset_schema, r.review, "
                 "c.status, c.score, f.ord, f.text AS quote "
                 "FROM recommendation_item i JOIN vacancy v ON v.id = i.vacancy_id "
                 "LEFT JOIN vacancy_requirement r ON r.vacancy_id = v.id AND r.extractor_model_id = $2 "
+                "AND r.is_representative "
                 "LEFT JOIN requirement_coverage c ON c.requirement_id = r.id AND c.resume_id = $3 AND c.model_id = $4 "
                 "LEFT JOIN resume_fragment f ON f.id = c.best_fragment_id "
-                "WHERE i.user_id = $1 ORDER BY i.rank, (r.source_field <> 'requirements'), r.span_start",
+                "WHERE i.user_id = $1 ORDER BY i.rank, (r.source_field <> 'requirements'), "
+                "r.source_item_index, r.span_start",
                 user_id,
                 self._active.ner_id,
                 head["resume_id"],
@@ -209,14 +219,7 @@ class PgMatchRunRepository:
                 verdicts[rank] = []
             if row["text"] is None:
                 continue
-            requirement = VacancyRequirement(
-                RequirementType(row["requirement_type"]),
-                row["text"],
-                row["source_field"],
-                row["span_start"],
-                row["span_end"],
-                row["is_preferred"],
-            )
+            requirement = occurrence_from_row(row)
             status = status_from_db(row["status"] or "not_covered")
             verdicts[rank].append(
                 RequirementVerdict(

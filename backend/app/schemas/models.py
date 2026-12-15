@@ -109,6 +109,7 @@ class VacancyCard(BaseModel):
     region_name: str
     published_at: str
     match_percent: int
+    coverage_partial: bool = False
 
 
 class FavoriteVacancy(BaseModel):
@@ -135,6 +136,27 @@ class MatchPage(BaseModel):
     items: list[VacancyCard]
 
 
+class RequirementOccurrence(BaseModel):
+    """Provenance of a logical requirement, in half-open Unicode code point offsets."""
+
+    source_field: str
+    source_item_index: int | None
+    span_start: int
+    span_end: int
+    offset_schema: str
+    type: dm.RequirementType
+    confidence: float | None
+    modality: dm.Modality | None
+    review: dm.RequirementReview | None = None
+
+
+class NerSources(BaseModel):
+    """Original strings used to resolve raw occurrence intervals."""
+
+    requirements_raw: str
+    skills_raw: list[str]
+
+
 class Requirement(BaseModel):
     """Требование вакансии и вердикт по нему."""
 
@@ -142,6 +164,9 @@ class Requirement(BaseModel):
     text: str
     status: Literal["covered", "partially_covered", "not_covered"]
     resume_quote: str | None
+    evaluated: bool = True
+    modality: dm.Modality | None = None
+    occurrences: list[RequirementOccurrence] = Field(default_factory=list)
 
 
 class SourceField(BaseModel):
@@ -167,6 +192,9 @@ class VacancyDetail(BaseModel):
     is_favorite: bool
     source_fields: list[SourceField]
     requirements: list[Requirement]
+    ner_sources: NerSources | None = None
+    coverage_partial: bool = False
+    has_ready_resume: bool = False
 
 
 class FavoriteItem(BaseModel):
@@ -301,6 +329,7 @@ def card_out(vacancy: dm.Vacancy, percent: int) -> VacancyCard:
         region_name=vacancy.region_name,
         published_at=date_str(vacancy.published_at),
         match_percent=percent,
+        coverage_partial=any(req.needs_review for req in vacancy.requirements),
     )
 
 

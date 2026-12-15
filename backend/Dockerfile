@@ -1,9 +1,11 @@
 FROM python:3.12-slim
 RUN useradd --create-home --uid 10001 appuser
 WORKDIR /srv
-COPY requirements.txt ./
+COPY requirements.txt requirements-ner.txt ./
 RUN python -m venv /srv/.venv \
-    && /srv/.venv/bin/python -m pip install --no-cache-dir -r requirements.txt
+    && /srv/.venv/bin/python -m pip install --no-cache-dir -r requirements.txt \
+    && python -m venv /opt/ner \
+    && /opt/ner/bin/python -m pip install --no-cache-dir -r requirements-ner.txt
 COPY app ./app
 ENV PATH="/srv/.venv/bin:$PATH" PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 USER appuser

@@ -457,3 +457,30 @@ def test_UI_06_collected_shift_reaches_dashboard(web_stand, browser, record_prop
         record_property(f"{label}_warning_rows", [row.text for row in status])
         assert bool(status) is shifted
         assert bool(auc) is shifted
+
+
+def test_UI_partial_coverage_requires_manual_review(web_stand, browser):
+    stand, url = web_stand
+    block = "Подходит высшее или среднее профессиональное образование"
+    review = {"reason": "education_alternative", "text": block, "start_char": 0, "end_char": len(block)}
+    stand.sql(
+        """UPDATE vacancy_requirement r SET review=$1 FROM vacancy v
+        WHERE v.id=r.vacancy_id AND v.source_id='v010'""",
+        review,
+        method="execute",
+    )
+    from tests.conftest import login, upload_ready
+
+    create_seeker(stand)
+    login(stand.client)
+    upload_ready(stand.client)
+    browser.get(url + "/login")
+    ui_login(browser)
+    by_text(browser, "h1", "Подбор вакансий")
+    browser.get(url + "/vacancies/v010")
+    by_text(browser, "q", block)
+    by_text(browser, "td", "Требует ручной проверки")
+    by_text(browser, "h2", "По проверяемым условиям")
+    by_text(browser, "p", "Нет условий для расчёта процента соответствия.")
+    assert not browser.find_elements("xpath", "//a[normalize-space(.)='Загрузить резюме']")
+    assert not browser.find_elements("css selector", '[role="progressbar"]')

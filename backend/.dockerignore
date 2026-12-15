@@ -1,4 +1,5 @@
 .venv
+.venv-ner
 .env
 tests
 __pycache__
