@@ -66,11 +66,12 @@ class Settings(BaseSettings):
     smtp_timeout_s: int = 10
     resume_min_text_chars: int = 100
     resume_processing_timeout_s: float = 25
-    match_rerank_top_n: int = Field(default=30, ge=1, le=2_147_483_647)
-    match_phrases_per_requirement: int = Field(default=3, ge=1)
+    match_rerank_top_n: int = Field(default=100, ge=1, le=2_147_483_647)
+    match_phrases_per_requirement: int = Field(default=5, ge=1)
     ml_covered_threshold: float = 0.75
     ml_partial_threshold: float = 0.45
-    ml_cross_encoder_path: str = "/models/rubert-mini-frida-stage2-onnx"
+    ml_e4_path: str = "/models/e4-coverage"
+    ml_cross_encoder_path: str = "/models/e4-coverage"
     ml_frida_batch_size: int = Field(default=2, ge=1, le=64)
     ml_frida_threads: int = Field(default=6, ge=1, le=6)
     ml_frida_sort_by_length: bool = True

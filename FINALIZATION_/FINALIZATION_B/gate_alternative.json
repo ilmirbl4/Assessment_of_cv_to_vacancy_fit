@@ -1,0 +1,61 @@
+{
+  "seconds": 0.7000620870003331,
+  "sizes": {
+    "fit": 1604,
+    "dev": 364,
+    "calibration": 357,
+    "validation": 729
+  },
+  "fit_cal_overlap": 0,
+  "threshold": 0.3977295461547737,
+  "metrics": [
+    {
+      "method": "alternate",
+      "split": "dev",
+      "n": 364,
+      "support_na": 26,
+      "tn": 313,
+      "fp": 25,
+      "fn": 15,
+      "tp": 11,
+      "threshold": 0.3977295461547737,
+      "precision_na": 0.3055555555555556,
+      "recall_na": 0.4230769230769231,
+      "false_exclusions": 0.07396449704142012,
+      "f1_na": 0.3548387096774194,
+      "macro_f1": 0.6473893248086797
+    },
+    {
+      "method": "alternate",
+      "split": "calibration",
+      "n": 357,
+      "support_na": 34,
+      "tn": 307,
+      "fp": 16,
+      "fn": 17,
+      "tp": 17,
+      "threshold": 0.3977295461547737,
+      "precision_na": 0.5151515151515151,
+      "recall_na": 0.5,
+      "false_exclusions": 0.04953560371517028,
+      "f1_na": 0.5074626865671642,
+      "macro_f1": 0.7282290248910009
+    },
+    {
+      "method": "alternate",
+      "split": "validation",
+      "n": 729,
+      "support_na": 52,
+      "tn": 658,
+      "fp": 19,
+      "fn": 31,
+      "tp": 21,
+      "threshold": 0.3977295461547737,
+      "precision_na": 0.525,
+      "recall_na": 0.40384615384615385,
+      "false_exclusions": 0.028064992614475627,
+      "f1_na": 0.45652173913043476,
+      "macro_f1": 0.7099592590234897
+    }
+  ]
+}

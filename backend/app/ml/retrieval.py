@@ -14,9 +14,11 @@ from numpy.typing import NDArray
 
 CANDIDATE_DEPTH = 200
 CANDIDATE_LIMIT = 100
-CHUNK_WIDTH = 256
-CHUNK_OVERLAP = 64
-CHUNK_LIMIT = 3
+CANDIDATE_COSINE_THRESHOLD = 0.7325733304023743
+CHUNK_WIDTH = 64
+CHUNK_OVERLAP = 16
+CHUNK_LIMIT = 5
+CHUNK_COSINE_THRESHOLD: float | None = None
 BM25_K1 = 1.2
 BM25_B = 0.75
 DENSE_WEIGHT = 9
@@ -26,11 +28,13 @@ TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 CANDIDATE_PROFILE = {
     "representation": "R03-NFKC-clean-redact-v1",
     "dense": "halfvec-cosine-hnsw-v1",
+    "cosine_threshold": CANDIDATE_COSINE_THRESHOLD,
     "bm25": [BM25_K1, BM25_B, "nfkc-casefold-yo-alnum-binary-log1p", "active-catalog", "include-zero"],
     "rrf": [DENSE_WEIGHT, 10 - DENSE_WEIGHT, RRF_K, CANDIDATE_DEPTH, CANDIDATE_LIMIT, "source-id"],
 }
 CHUNK_PROFILE = {
     "window": [CHUNK_WIDTH, CHUNK_OVERLAP, "unicode-safe-retokenized-content-v1"],
+    "cosine_threshold": CHUNK_COSINE_THRESHOLD,
     "bm25": [BM25_K1, BM25_B, "nfkc-casefold-yo-alnum-binary-log1p", "one-resume", "positive-only"],
     "rrf": [DENSE_WEIGHT, 10 - DENSE_WEIGHT, RRF_K, "all-chunks", CHUNK_LIMIT, "ord"],
 }
@@ -98,8 +102,10 @@ class ChunkRanker:
         self._matrix = np.asarray(vectors, dtype=np.float32)
         self._lexical = ChunkBM25(chunks)
 
-    def rank(self, query: str, vector: Sequence[float]) -> list[tuple[int, float]]:
-        """Return at most three positions and their RRF scores."""
+    def rank_detailed(
+        self, query: str, vector: Sequence[float], limit: int = CHUNK_LIMIT
+    ) -> list[tuple[int, float, float, float]]:
+        """Return top chunk indices with (ord, dense_cosine, bm25_score, rrf_score)."""
         if not len(self._matrix):
             return []
         dense_scores = (np.asarray([vector], dtype=np.float32) @ self._matrix.T)[0]
@@ -107,4 +113,11 @@ class ChunkRanker:
         dense = sorted(range(len(dense_scores)), key=lambda i: (-float(dense_scores[i]), i))
         positive = np.flatnonzero(sparse_scores > 0).tolist()
         sparse = sorted(positive, key=lambda i: (-float(sparse_scores[i]), i))
-        return fuse(dense, sparse, CHUNK_LIMIT)
+        return [
+            (j, float(dense_scores[j]), float(sparse_scores[j]), rrf_score)
+            for j, rrf_score in fuse(dense, sparse, limit)
+        ]
+
+    def rank(self, query: str, vector: Sequence[float]) -> list[tuple[int, float]]:
+        """Return at most CHUNK_LIMIT positions and their RRF scores."""
+        return [(j, rrf_score) for j, _cos, _bm, rrf_score in self.rank_detailed(query, vector, CHUNK_LIMIT)]

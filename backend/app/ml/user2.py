@@ -67,11 +67,12 @@ class User2Encoder:
         self.tokenizer: Any = self.model.tokenizer
         pool = self.model[1]
         modes = {k for k, v in vars(pool).items() if k.startswith("pooling_mode_") and v is True}
+        is_mean_pool = modes == {"pooling_mode_mean_tokens"} or getattr(pool, "pooling_mode", None) == "mean"
         if (
             not self.tokenizer.is_fast
             or self.tokenizer.padding_side != "right"
             or self.tokenizer.truncation_side != "right"
-            or modes != {"pooling_mode_mean_tokens"}
+            or not is_mean_pool
             or not pool.include_prompt
             or any(p.dtype != torch.float32 for p in self.model.parameters())
         ):

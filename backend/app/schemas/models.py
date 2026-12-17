@@ -174,6 +174,8 @@ class Requirement(BaseModel):
     status: Literal["covered", "partially_covered", "not_covered", "not_assessable"]
     resume_quote: str | None
     resume_quote_span: ResumeQuoteSpan | None = None
+    evidence_spans: list[ResumeQuoteSpan] = Field(default_factory=list)
+    decision_source: str | None = None
     confidence: float | None = None
     evaluated: bool = True
     evaluation_error: bool = False

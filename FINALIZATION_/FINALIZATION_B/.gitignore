@@ -1,0 +1,5 @@
+# Local third-party wheels and derived, reproducible vector/input buffers
+/deps/
+/vec_*.npz
+/*_inputs.json
+/*.log

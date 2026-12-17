@@ -10,6 +10,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import batched
 
 from app.collector.normalizer import build_source_fields
 from app.config import MAX_PAGE, MAX_RESULTS, PAGE_SIZE, Settings
@@ -29,6 +30,7 @@ from app.domain.models import (
     User,
     Vacancy,
 )
+from app.ml.e4 import E4_CACHE_SCHEMA, E4CoverageEngine
 from app.ml.factory import MlComponents, pipeline_id
 from app.ml.frida_cross_encoder import FRIDA_COVERAGE_PROFILE
 from app.ml.matcher import MatcherConfig, RequirementMatcher
@@ -38,6 +40,7 @@ from app.repositories.errors import AlreadyExistsError
 from app.repositories.factory import Repositories
 from app.services import errors
 from app.services.match_cache import restore, serialize
+from app.services.requirement_vectors import REQUIREMENT_BATCH_SIZE, store_requirement_batch
 from app.services.resume import ResumeService
 
 log = logging.getLogger("app.matching")
@@ -108,7 +111,9 @@ class MatchingService:
         self._clock = clock
         self._settings = settings
         self._pipeline_id = pipeline_id(ml, settings)
-        self._cache_schema = FRIDA_COVERAGE_PROFILE["cache"] if ml.uses_frida else None
+        self._cache_schema = (
+            E4_CACHE_SCHEMA if ml.uses_e4 else (FRIDA_COVERAGE_PROFILE["cache"] if ml.uses_frida else None)
+        )
         self._matcher = RequirementMatcher(
             ml.scorer,
             MatcherConfig(
@@ -223,6 +228,16 @@ class MatchingService:
         ]
         prepared = {}
         chunks = None
+        gate_decisions: dict[str, tuple[float, bool]] | None = None
+        if missing and isinstance(self._ml.scorer, E4CoverageEngine):
+            scorable_texts = list(dict.fromkeys(r.text for v in missing for r in v.requirements if r.should_score))
+            gate_ver = self._ml.scorer.gate.version
+            gate_decisions = await self._repos.vacancies.get_gate_decisions(gate_ver, scorable_texts)
+            missing_gate = [t for t in scorable_texts if t not in gate_decisions]
+            if missing_gate:
+                fresh_gate = await self._ml.run(self._ml.scorer.gate.score_many, missing_gate)
+                await self._repos.vacancies.save_gate_decisions(gate_ver, fresh_gate)
+                gate_decisions.update(fresh_gate)
         if missing and resume.phrases:
             fragments = await db.pool.fetchval(
                 "SELECT fragments FROM resume_analysis WHERE resume_id=$1 AND pipeline_id=$2 "
@@ -236,19 +251,43 @@ class MatchingService:
                 if [f["ord"] for f in fragments] != [f.ord for f in resume.fragments]:
                     raise RuntimeError("Чанки резюме не совпадают с сохранённым анализом")
                 chunks = [f["embedding"] for f in fragments]
-            texts = {r.text for v in missing for r in v.requirements if r.should_score}
+            if gate_decisions is not None:
+                texts = {
+                    r.text for v in missing for r in v.requirements if r.should_score and gate_decisions[r.text][1]
+                }
+            else:
+                texts = {r.text for v in missing for r in v.requirements if r.should_score}
             vectors = await self._repos.vacancies.get_requirement_vectors(texts)
             if len(vectors) != len(texts):
-                raise RuntimeError("Не подготовлены векторы требований вакансий")
+                if self._ml.uses_e4:
+                    missing_vecs = [t for t in sorted(texts) if t not in vectors]
+                    for batch in batched(missing_vecs, REQUIREMENT_BATCH_SIZE):
+                        await store_requirement_batch(self._ml, self._repos.vacancies, batch)
+                    vectors = await self._repos.vacancies.get_requirement_vectors(texts)
+                if len(vectors) != len(texts):
+                    raise RuntimeError("Не подготовлены векторы требований вакансий")
             prepared.update(vectors)
         try:
-            computed = (
-                await self._ml.run(
-                    self._matcher.match, [(v.id, v.requirements) for v in missing], resume.phrases, prepared, chunks
+            if missing and self._ml.uses_e4:
+                computed = await self._ml.run(
+                    self._matcher.match,
+                    [(v.id, v.requirements) for v in missing],
+                    resume.phrases,
+                    prepared,
+                    chunks,
+                    resume_id=resume.id,
+                    resume_text=resume.text,
+                    resume_fragments=resume.fragments,
+                    gate_decisions=gate_decisions,
                 )
-                if missing
-                else []
-            )
+            else:
+                computed = (
+                    await self._ml.run(
+                        self._matcher.match, [(v.id, v.requirements) for v in missing], resume.phrases, prepared, chunks
+                    )
+                    if missing
+                    else []
+                )
         except (ValueError, RuntimeError) as exc:
             log.exception("Оценка требований не завершилась")
             raise errors.MatchingUnavailableError from exc
@@ -335,6 +374,7 @@ class MatchingService:
                     for i, req in enumerate(vacancy.requirements, 1)
                 ),
             )
+        resume = await self._refresh_resume(resume)
         run = await self._repos.match_runs.get_current(user.id)
         if run is not None and run.resume_id == resume.id:
             stored = next((r for r in run.results if r.vacancy_id == vacancy_id), None)

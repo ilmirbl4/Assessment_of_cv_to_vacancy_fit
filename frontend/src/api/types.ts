@@ -100,9 +100,11 @@ export interface Requirement {
   number: number;
   text: string;
   status: RequirementStatus;
-  /** Фраза резюме, которой кросс-энкодер покрывает требование; null для `not_covered`. */
+  /** Доказательная цитата из резюме для `covered` / `partially_covered`; null иначе. */
   resume_quote: string | null;
   resume_quote_span?: { ord: number; span_start: number; span_end: number } | null;
+  evidence_spans?: { ord: number; span_start: number; span_end: number }[];
+  decision_source?: string | null;
   confidence?: number | null;
   evaluated?: boolean;
   evaluation_error?: boolean;

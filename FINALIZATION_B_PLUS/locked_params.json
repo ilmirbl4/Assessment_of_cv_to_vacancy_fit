@@ -1,0 +1,216 @@
+{
+  "locked_at_utc": "2026-12-17T10:16:16.457510+00:00",
+  "calibration_sources": [
+    "RED Pilot (231 rows, 12 resumes, 0 overlap with full300)",
+    "CE3 Calibration (842 rows)"
+  ],
+  "red_full300_id_overlap": 0,
+  "red_full300_text_overlap": 0,
+  "gate_threshold": 0.450755143029518,
+  "chunk_retrieval": {
+    "mode": "w64",
+    "tokens": 64,
+    "overlap": 16,
+    "k": 5,
+    "cosine_cutoff": null
+  },
+  "e1_semantic": {
+    "t_low": 0.7225,
+    "t_high": 0.8125
+  },
+  "e2_lexical": {
+    "lex_low": 0.09,
+    "lex_high": 0.29
+  },
+  "e3_typed": {
+    "hs_neg_max_cos": 0.68,
+    "hs_cov_min_lex": 0.75,
+    "hs_cov_min_cos": 0.75,
+    "hs_part_min_cos": 0.7,
+    "ss_pos_min_cos": 0.72,
+    "ss_neg_max_cos": 0.69
+  },
+  "code_sha256": {
+    "scripts/stage_b_plus/common.py": "b2e6861d63120099644e64d3dab0e8a7c47c5738de0fd7d63890714ba900e528",
+    "scripts/stage_b_plus/text_norm.py": "1e8aae9622a099198584719216de5d4740cb214a3c46a745e22cb2cfb6fcf6f0",
+    "scripts/stage_b_plus/resume_profile.py": "7c1fc9a84820147538a0414e62a8aa2eec5cef0fd7165e936038e016b67c04d9",
+    "scripts/stage_b_plus/methods.py": "4e774a220cc283ae8d46bb7083ffc90aac18b2fa99e786ebc840fdfd2b390d74"
+  },
+  "red_pilot_summary": {
+    "E1_semantic": {
+      "macro_f1": 0.5063724468315574,
+      "precision_cp": 0.616822429906542,
+      "recall_cp": 0.673469387755102
+    },
+    "E2_lexical": {
+      "macro_f1": 0.46031865974321223,
+      "precision_cp": 0.6049382716049383,
+      "recall_cp": 0.5
+    },
+    "E3_typed": {
+      "coverage_rate": 0.43722943722943725,
+      "abstain_rate": 0.5627705627705628,
+      "macro_f1_processed": 0.7387709469752813,
+      "precision_cp_processed": 0.9166666666666666,
+      "recall_cp_processed": 0.6470588235294118,
+      "macro_f1_all": 0.43592453447699825,
+      "quote_avg_tokens": 30.833333333333332,
+      "per_type": {
+        "HARD_SKILL": {
+          "support_total": 128,
+          "support_processed": 39,
+          "abstain_count": 89,
+          "coverage_rate": 0.3046875,
+          "macro_f1_all": 0.27563447453585416,
+          "f1_cp_all": 0.16129032258064516,
+          "accuracy_all": 0.2421875,
+          "macro_f1_processed": 0.6174603174603175,
+          "f1_cp_processed": 0.625,
+          "accuracy_processed": 0.7948717948717948
+        },
+        "SOFT_SKILL": {
+          "support_total": 45,
+          "support_processed": 9,
+          "abstain_count": 36,
+          "coverage_rate": 0.2,
+          "macro_f1_all": 0.27409372236958446,
+          "f1_cp_all": 0.32,
+          "accuracy_all": 0.15555555555555556,
+          "macro_f1_processed": 0.5833333333333334,
+          "f1_cp_processed": 0.8,
+          "accuracy_processed": 0.7777777777777778
+        },
+        "EXPERIENCE": {
+          "support_total": 11,
+          "support_processed": 8,
+          "abstain_count": 3,
+          "coverage_rate": 0.7272727272727273,
+          "macro_f1_all": 0.4666666666666666,
+          "f1_cp_all": 0.36363636363636365,
+          "accuracy_all": 0.36363636363636365,
+          "macro_f1_processed": 0.75,
+          "f1_cp_processed": 0.5,
+          "accuracy_processed": 0.5
+        },
+        "EDUCATION": {
+          "support_total": 22,
+          "support_processed": 22,
+          "abstain_count": 0,
+          "coverage_rate": 1.0,
+          "macro_f1_all": 0.9137254901960784,
+          "f1_cp_all": 1.0,
+          "accuracy_all": 0.9545454545454546,
+          "macro_f1_processed": 0.9137254901960784,
+          "f1_cp_processed": 1.0,
+          "accuracy_processed": 0.9545454545454546
+        },
+        "LANGUAGE": {
+          "support_total": 8,
+          "support_processed": 6,
+          "abstain_count": 2,
+          "coverage_rate": 0.75,
+          "macro_f1_all": 0.8571428571428571,
+          "f1_cp_all": 0.0,
+          "accuracy_all": 0.75,
+          "macro_f1_processed": 1.0,
+          "f1_cp_processed": 0.0,
+          "accuracy_processed": 1.0
+        },
+        "CERTIFICATION": {
+          "support_total": 17,
+          "support_processed": 17,
+          "abstain_count": 0,
+          "coverage_rate": 1.0,
+          "macro_f1_all": 0.4444444444444444,
+          "f1_cp_all": 0.0,
+          "accuracy_all": 0.7058823529411765,
+          "macro_f1_processed": 0.4444444444444444,
+          "f1_cp_processed": 0.0,
+          "accuracy_processed": 0.7058823529411765
+        }
+      }
+    },
+    "E4_typed_lr3": {
+      "macro_f1": 0.547873344483514,
+      "precision_cp": 0.6386554621848739,
+      "recall_cp": 0.7755102040816326,
+      "classifier_calls": 557,
+      "rule_reqs": 90,
+      "classifier_reqs": 130,
+      "per_type": {
+        "HARD_SKILL": {
+          "support_total": 128,
+          "support_processed": 128,
+          "abstain_count": 0,
+          "coverage_rate": 1.0,
+          "macro_f1_all": 0.5149911816578484,
+          "f1_cp_all": 0.6890756302521008,
+          "accuracy_all": 0.5859375,
+          "macro_f1_processed": 0.5149911816578484,
+          "f1_cp_processed": 0.6890756302521008,
+          "accuracy_processed": 0.5859375
+        },
+        "SOFT_SKILL": {
+          "support_total": 45,
+          "support_processed": 45,
+          "abstain_count": 0,
+          "coverage_rate": 1.0,
+          "macro_f1_all": 0.22525252525252526,
+          "f1_cp_all": 0.6333333333333333,
+          "accuracy_all": 0.28888888888888886,
+          "macro_f1_processed": 0.22525252525252526,
+          "f1_cp_processed": 0.6333333333333333,
+          "accuracy_processed": 0.28888888888888886
+        },
+        "EXPERIENCE": {
+          "support_total": 11,
+          "support_processed": 11,
+          "abstain_count": 0,
+          "coverage_rate": 1.0,
+          "macro_f1_all": 0.7373737373737373,
+          "f1_cp_all": 0.7142857142857143,
+          "accuracy_all": 0.5454545454545454,
+          "macro_f1_processed": 0.7373737373737373,
+          "f1_cp_processed": 0.7142857142857143,
+          "accuracy_processed": 0.5454545454545454
+        },
+        "EDUCATION": {
+          "support_total": 22,
+          "support_processed": 22,
+          "abstain_count": 0,
+          "coverage_rate": 1.0,
+          "macro_f1_all": 0.9137254901960784,
+          "f1_cp_all": 1.0,
+          "accuracy_all": 0.9545454545454546,
+          "macro_f1_processed": 0.9137254901960784,
+          "f1_cp_processed": 1.0,
+          "accuracy_processed": 0.9545454545454546
+        },
+        "LANGUAGE": {
+          "support_total": 8,
+          "support_processed": 8,
+          "abstain_count": 0,
+          "coverage_rate": 1.0,
+          "macro_f1_all": 1.0,
+          "f1_cp_all": 0.0,
+          "accuracy_all": 1.0,
+          "macro_f1_processed": 1.0,
+          "f1_cp_processed": 0.0,
+          "accuracy_processed": 1.0
+        },
+        "CERTIFICATION": {
+          "support_total": 17,
+          "support_processed": 17,
+          "abstain_count": 0,
+          "coverage_rate": 1.0,
+          "macro_f1_all": 0.4444444444444444,
+          "f1_cp_all": 0.0,
+          "accuracy_all": 0.7058823529411765,
+          "macro_f1_processed": 0.4444444444444444,
+          "f1_cp_processed": 0.0,
+          "accuracy_processed": 0.7058823529411765
+        }
+      }
+    }
+  }
+}

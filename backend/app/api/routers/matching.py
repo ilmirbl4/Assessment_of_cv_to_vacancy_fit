@@ -10,7 +10,7 @@ from app.api.deps import ContainerDep, Seeker
 from app.api.routers.common import errors
 from app.config import MAX_PAGE, PAGE_SIZE
 from app.domain.models import MatchFilters as DomainFilters
-from app.domain.models import RequirementStatus
+from app.domain.models import RequirementStatus, RequirementVerdict
 from app.ml.matcher import coverage_summary
 from app.reference import EMPLOYMENT, EXPERIENCE, SCHEDULES
 from app.schemas.models import (
@@ -125,6 +125,33 @@ async def vacancy_detail(vacancy_id: str, user: Seeker, container: ContainerDep)
     fragments = {f.ord: f for f in data.resume_fragments}
     coverage = coverage_summary(data.verdicts)
     positive = (RequirementStatus.COVERED, RequirementStatus.PARTIALLY_COVERED)
+
+    def _best_ord_for_span(sa: int, sb: int, fallback: int | None) -> int:
+        best_ord = fallback if fallback is not None else 0
+        best_ov = -1
+        for frag in data.resume_fragments:
+            ov = max(0, min(frag.span_end, sb) - max(frag.span_start, sa))
+            if ov > best_ov:
+                best_ov = ov
+                best_ord = frag.ord
+        return best_ord
+
+    def _evidence_spans(r: RequirementVerdict) -> list[ResumeQuoteSpan]:
+        if r.status not in positive or r.evaluation_error:
+            return []
+        if r.quote_spans:
+            return [
+                ResumeQuoteSpan(
+                    ord=_best_ord_for_span(sa, sb, r.fragment_ord),
+                    span_start=sa,
+                    span_end=sb,
+                )
+                for sa, sb in r.quote_spans
+            ]
+        if r.fragment_ord is not None and (f := fragments.get(r.fragment_ord)) and f.text == r.resume_quote:
+            return [ResumeQuoteSpan(ord=f.ord, span_start=f.span_start, span_end=f.span_end)]
+        return []
+
     return VacancyDetail(
         id=v.id,
         title=v.title,
@@ -149,15 +176,9 @@ async def vacancy_detail(vacancy_id: str, user: Seeker, container: ContainerDep)
                 text=r.text,
                 status=REQUIREMENT_STATUS[r.status],
                 resume_quote=r.resume_quote if r.status in positive and not r.evaluation_error else None,
-                resume_quote_span=(
-                    ResumeQuoteSpan(ord=f.ord, span_start=f.span_start, span_end=f.span_end)
-                    if r.status in positive
-                    and not r.evaluation_error
-                    and r.fragment_ord is not None
-                    and (f := fragments.get(r.fragment_ord))
-                    and f.text == r.resume_quote
-                    else None
-                ),
+                resume_quote_span=(spans[0] if (spans := _evidence_spans(r)) else None),
+                evidence_spans=spans,
+                decision_source=r.decision_source,
                 confidence=r.confidence,
                 evaluation_error=r.evaluation_error,
                 evaluated=(

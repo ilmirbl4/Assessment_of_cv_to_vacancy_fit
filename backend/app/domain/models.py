@@ -331,6 +331,9 @@ class RequirementVerdict:
     fragment_ord: int | None = None
     confidence: float | None = None
     evaluation_error: bool = False
+    quote_spans: tuple[tuple[int, int], ...] = ()
+    decision_source: str | None = None
+    rule_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

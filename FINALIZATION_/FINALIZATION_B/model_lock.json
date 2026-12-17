@@ -1,0 +1,4 @@
+{
+  "model": "CatBoost3",
+  "rule": "Dev precision CP within 0.02 of best, then macro F1 within 0.01, LR first"
+}

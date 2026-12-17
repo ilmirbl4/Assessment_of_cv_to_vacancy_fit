@@ -247,6 +247,7 @@ def make_stand(database, tmp_path, monkeypatch):
             ml_ner_overlap=None,
             ml_ner_batch_size=1,
             ml_bi_encoder_path=str(ROOT / "models/user2-base"),
+            ml_e4_path=str(ROOT / "models/e4-coverage"),
             ml_cross_encoder_path=str(ROOT / "models/mmarco-mMiniLMv2-L12-H384-v1"),
             ml_manifest_path=str(ROOT / "models/manifest.json"),
         ).model_copy(update=overrides or {})

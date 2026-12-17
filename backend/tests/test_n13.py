@@ -398,6 +398,7 @@ def test_old_migration_resumable_backfill_and_activation(database):
                 "0005_requirement_review",
                 "0006_candidate_retrieval",
                 "0007_frida_coverage",
+                "0008_e4_coverage",
             ]
             assert await migrate(con) == []
         finally:

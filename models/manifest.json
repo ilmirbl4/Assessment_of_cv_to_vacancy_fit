@@ -78,6 +78,18 @@
         "verification.json": "d6243a6fdf6e3a2c5f944721da6e0b69a080616ee28d7ea57b076b45c54dc006",
         "vocab.txt": "f056a69b097422652053bf87565c35543e5d81540ca4b7dddd28de4157a969e0"
       }
+    },
+    "e4-coverage": {
+      "origin": "Stage B / B+ frozen E4 (Gate LR + Typed Handlers + LR3)",
+      "revision": null,
+      "files": {
+        "gate_lr.joblib": "b7e645d6c1bcf6e16239f8ec708576ad3260d3e15fe04e0d1e529639ad67269e",
+        "gate_inference_spec.json": "383b5da56f8bbd365d1ab30a84ad067500d404f86c98ba4ba31a4e4cfe886f9c",
+        "LR3.json": "be7515341ac03c1e196ea925b3191fcf4ac97b2cb402e5b8bb671a195f290252",
+        "pair_features.json": "725fae64b091facfba0770484767e54d1de4bd59b50529f15257a63bcae3fcde",
+        "locked_params.json": "a4e49f15300218ee51d1768f52ba5f1fefeb7779dc273fbf08092c1e2d02bd5d",
+        "candidate_lock.json": "140ad8f41d0bb20ce1810c24afbfe4c90d1c434cc53018f4830d090019a5a2ec"
+      }
     }
   }
 }

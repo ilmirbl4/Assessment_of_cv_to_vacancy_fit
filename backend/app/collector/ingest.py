@@ -13,6 +13,7 @@ from typing import Any
 from app.collector.normalizer import InvalidVacancyError, normalize
 from app.domain.clock import Clock
 from app.domain.models import NormalizedVacancy, Vacancy
+from app.ml.e4 import E4CoverageEngine
 from app.ml.factory import MlComponents
 from app.repositories.interfaces import VacancyRepository
 from app.services.requirement_vectors import REQUIREMENT_BATCH_SIZE, store_requirement_batch
@@ -126,7 +127,20 @@ class VacancyIngestor:
             for v in pending
         ]
         vector_start = perf_counter()
-        texts = list(dict.fromkeys(r.text for vacancy in analysed for r in vacancy.requirements))
+        scorable_texts = list(
+            dict.fromkeys(r.text for vacancy in analysed for r in vacancy.requirements if r.should_score)
+        )
+        if isinstance(self._ml.scorer, E4CoverageEngine) and scorable_texts:
+            gate_ver = self._ml.scorer.gate.version
+            gate_decisions = await self._repo.get_gate_decisions(gate_ver, scorable_texts)
+            missing_gate = [t for t in scorable_texts if t not in gate_decisions]
+            if missing_gate:
+                fresh_gate = await self._ml.run(self._ml.scorer.gate.score_many, missing_gate)
+                await self._repo.save_gate_decisions(gate_ver, fresh_gate)
+                gate_decisions.update(fresh_gate)
+            texts = [t for t in scorable_texts if gate_decisions[t][1]]
+        else:
+            texts = list(dict.fromkeys(r.text for vacancy in analysed for r in vacancy.requirements))
         missing_vectors = await self._repo.missing_requirement_vectors(texts)
         for texts_batch in batched(missing_vectors, REQUIREMENT_BATCH_SIZE):
             await store_requirement_batch(self._ml, self._repo, texts_batch)

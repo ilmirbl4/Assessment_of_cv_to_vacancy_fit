@@ -176,8 +176,22 @@ class VacancyRepository(Protocol):
         """Тексты требований без вектора текущего би-энкодера."""
         ...
 
+    async def get_requirement_vectors(self, texts: Collection[str]) -> dict[str, Embedding]:
+        """Читает сохранённые векторы требований текущей модели."""
+        ...
+
     async def save_requirement_vectors(self, vectors: Mapping[str, Embedding]) -> None:
         """Сохраняет векторы требований по тексту и модели."""
+        ...
+
+    async def get_gate_decisions(self, gate_version: str, texts: Collection[str]) -> dict[str, tuple[float, bool]]:
+        """Читает кешированные решения Gate LR (p_na, is_assessable) по версии и текстам."""
+        ...
+
+    async def save_gate_decisions(
+        self, gate_version: str, decisions: Mapping[str, tuple[float, bool]]
+    ) -> None:
+        """Сохраняет решения Gate LR (p_na, is_assessable) в версионированный кеш."""
         ...
 
     async def upsert_batch(

@@ -1,0 +1,18 @@
+{
+  "threshold": 0.6749999999999999,
+  "fit_unique": 1719,
+  "dev_unseen_unique": 375,
+  "cal_unseen_unique": 367,
+  "cal_unseen_natural_pairs": 558,
+  "criterion": {
+    "threshold": 0.6749999999999999,
+    "false_exclusion_unique": 0.012048192771084338,
+    "binary_macro_f1": 0.745795583631175,
+    "joint_macro_f1_unseen_natural": 0.503955143931399,
+    "objective": 0.503955143931399,
+    "eligible": true
+  },
+  "normalization": "NFKC_casefold_whitespace",
+  "positive_label": "NOT_ASSESSABLE",
+  "gate_model": "gate_lr.joblib"
+}

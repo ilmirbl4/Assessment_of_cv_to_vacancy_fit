@@ -8,13 +8,14 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
 from typing import Any, Literal
 
 from app.config import Settings
 from app.domain.models import Embedding, ModelSpec
 from app.ml.artifacts import fingerprint
-from app.ml.frida_cross_encoder import ARTIFACT_KEY, FRIDA_COVERAGE_PROFILE, FridaPairScorer
+from app.ml.e4 import E4_COVERAGE_PROFILE, E4CoverageEngine
+from app.ml.e4 import MODEL_NAME as E4_MODEL_NAME
+from app.ml.frida_cross_encoder import FRIDA_COVERAGE_PROFILE, FridaPairScorer
 from app.ml.frida_cross_encoder import MODEL_NAME as FRIDA_MODEL_NAME
 from app.ml.interfaces import BiEncoder, PairScorer, RequirementExtractor, ResumeSegmenter
 from app.ml.matcher import COVERAGE_VERSION
@@ -39,7 +40,7 @@ class MlComponents:
     extractor: RequirementExtractor
     segmenter: ResumeSegmenter
     bi_encoder: BiEncoder | User2Encoder
-    scorer: PairScorer | FridaPairScorer
+    scorer: E4CoverageEngine | PairScorer | FridaPairScorer
     max_pending: int = 12
     _pending: int = 0
     _executor: ThreadPoolExecutor = field(default_factory=lambda: ThreadPoolExecutor(max_workers=1))
@@ -50,9 +51,14 @@ class MlComponents:
         return isinstance(self.bi_encoder, User2Encoder)
 
     @property
+    def uses_e4(self) -> bool:
+        """Identify the production E4 (Gate LR + Typed Handlers + LR3) engine."""
+        return isinstance(self.scorer, E4CoverageEngine)
+
+    @property
     def uses_frida(self) -> bool:
-        """Identify matching flows with class verdicts."""
-        return isinstance(self.scorer, FridaPairScorer)
+        """Identify matching flows with four-class verdicts."""
+        return isinstance(self.scorer, (E4CoverageEngine, FridaPairScorer))
 
     def encode(self, texts: Sequence[str], role: Literal["query", "document", "requirement"]) -> list[Embedding]:
         """Keep roles explicit at the inference call sites."""
@@ -80,13 +86,13 @@ class MlComponents:
         """Identity of resume preparation: segmentation and the embedding model only."""
         return fingerprint([self.segmenter.version, self.bi_encoder.version])
 
-    async def run(self, fn: Callable[..., Any], *args: Any) -> Any:
+    async def run(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Bound the queue and keep the slot until a cancelled thread actually completes."""
         if self._pending >= self.max_pending:
             from fastapi import HTTPException
 
             raise HTTPException(503, "Очередь обработки заполнена. Повторите запрос позже.")
-        job = self._executor.submit(partial(fn, *args))
+        job = self._executor.submit(partial(fn, *args, **kwargs))
         future = asyncio.wrap_future(job)
         self._pending += 1
 
@@ -104,8 +110,7 @@ class MlComponents:
 
 
 def build_ml(settings: Settings) -> MlComponents:
-    """Load all mandatory artifacts; never fall back to lexical scores."""
-    from app.ml.cross_encoder import OnnxPairScorer
+    """Load the single production pipeline: GLiNER N13 + USER2-base + E4CoverageEngine."""
     from app.ml.n13 import N13RequirementExtractor
 
     if settings.ml_ner_batch_size != 1 or settings.ml_ner_max_tokens is not None or settings.ml_ner_overlap is not None:
@@ -118,37 +123,11 @@ def build_ml(settings: Settings) -> MlComponents:
             settings.ml_torch_threads,
             settings.ml_encoder_batch_size,
         )
-        scorer: PairScorer | FridaPairScorer
-        if Path(settings.ml_cross_encoder_path).name == ARTIFACT_KEY:
-            scorer = FridaPairScorer(
-                settings.ml_cross_encoder_path,
-                settings.ml_manifest_path,
-                settings.ml_frida_batch_size,
-                threads=settings.ml_frida_threads,
-                sort_by_length=settings.ml_frida_sort_by_length,
-            )
-            log.info(
-                "FRIDA4-07 CPU runtime: threads=%d batch_size=%d sort_by_length=%s",
-                settings.ml_frida_threads,
-                settings.ml_frida_batch_size,
-                settings.ml_frida_sort_by_length,
-            )
-        else:
-            scorer = OnnxPairScorer(
-                settings.ml_cross_encoder_path,
-                settings.ml_manifest_path,
-                settings.ml_batch_size,
-                settings.ml_torch_threads,
-                workers=settings.ml_cross_encoder_workers,
-            )
+        scorer = E4CoverageEngine(settings.ml_e4_path, settings.ml_manifest_path)
     except BaseException:
         extractor.close()
         raise
-    log.info(
-        "Pair scorer: %s fingerprint=%s",
-        FRIDA_MODEL_NAME if isinstance(scorer, FridaPairScorer) else "mmarco-mMiniLMv2-L12-H384-v1",
-        scorer.version,
-    )
+    log.info("Coverage engine: %s fingerprint=%s", E4_MODEL_NAME, scorer.version)
     return MlComponents(
         extractor,
         User2ResumeSegmenter(bi_encoder),
@@ -160,6 +139,11 @@ def build_ml(settings: Settings) -> MlComponents:
 
 def pipeline_id(ml: MlComponents, settings: Settings) -> str:
     """Coverage cache includes selection, extraction, aggregation and thresholds."""
+    cov_profile: Any = COVERAGE_VERSION
+    if ml.uses_e4:
+        cov_profile = E4_COVERAGE_PROFILE
+    elif isinstance(ml.scorer, FridaPairScorer):
+        cov_profile = FRIDA_COVERAGE_PROFILE
     return fingerprint(
         [
             ml.resume_model_version,
@@ -169,13 +153,26 @@ def pipeline_id(ml: MlComponents, settings: Settings) -> str:
             None if ml.uses_frida else settings.ml_partial_threshold,
             None if ml.uses_frida else settings.ml_covered_threshold,
             [CANDIDATE_PROFILE, CHUNK_PROFILE] if ml.hybrid_retrieval else "semantic-topk-v1",
-            FRIDA_COVERAGE_PROFILE if ml.uses_frida else COVERAGE_VERSION,
+            cov_profile,
         ]
     )
 
 
 def model_specs(ml: MlComponents, settings: Settings) -> list[ModelSpec]:
     """Mathematical model identity is separate from thresholds and deployment paths."""
+    if ml.uses_e4 and isinstance(ml.scorer, E4CoverageEngine):
+        ce_name = E4_MODEL_NAME
+        ce_uri = settings.ml_e4_path
+        ce_cfg: dict[str, Any] = dict(ml.scorer.config)
+    elif isinstance(ml.scorer, FridaPairScorer):
+        ce_name = FRIDA_MODEL_NAME
+        ce_uri = settings.ml_cross_encoder_path
+        ce_cfg = dict(ml.scorer.config)
+    else:
+        ce_name = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+        ce_uri = settings.ml_cross_encoder_path
+        ce_cfg = {**getattr(ml.scorer, "config", {}), "usage": "temporary-pair-scorer"}
+
     return [
         ModelSpec(
             "ner",
@@ -202,12 +199,10 @@ def model_specs(ml: MlComponents, settings: Settings) -> list[ModelSpec]:
         ),
         ModelSpec(
             "cross_encoder",
-            FRIDA_MODEL_NAME if ml.uses_frida else "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+            ce_name,
             ml.scorer.version,
-            settings.ml_cross_encoder_path,
+            ce_uri,
             None,
-            ml.scorer.config
-            if isinstance(ml.scorer, FridaPairScorer)
-            else {**getattr(ml.scorer, "config", {}), "usage": "temporary-pair-scorer"},
+            ce_cfg,
         ),
     ]

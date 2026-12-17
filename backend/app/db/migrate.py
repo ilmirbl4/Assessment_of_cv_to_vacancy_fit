@@ -58,7 +58,9 @@ async def migrate(conn: asyncpg.Connection) -> list[str]:
                 if "0005_requirement_review" in done:
                     schema += (MIGRATIONS_DIR / "0005_requirement_review.sql").read_text()
                 if "0007_frida_coverage" in done:
-                    schema += (MIGRATIONS_DIR / "0007_frida_coverage.sql").read_text()
+                    schema += "\n" + (MIGRATIONS_DIR / "0007_frida_coverage.sql").read_text()
+                if "0008_e4_coverage" in done:
+                    schema += "\n" + (MIGRATIONS_DIR / "0008_e4_coverage.sql").read_text()
                 await validate_original(conn, schema)
         for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
             if path.stem in done:

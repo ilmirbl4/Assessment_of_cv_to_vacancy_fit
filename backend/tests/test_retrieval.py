@@ -37,8 +37,8 @@ def test_r03_and_independent_retrieval_channels():
     assert scores[0] > scores[1] > scores[2] == 0
     assert np.array_equal(scores, corpus.score("еж"))
     ranker = ChunkRanker(["ёж", "еж", "сова", "лиса"], [[1, 0]] * 4)
-    assert [i for i, _ in ranker.rank("сова", [1, 0])] == [2, 0, 1]
-    assert [i for i, _ in ranker.rank("без совпадений", [1, 0])] == [0, 1, 2]
+    assert [i for i, _ in ranker.rank("сова", [1, 0])] == [2, 0, 1, 3]
+    assert [i for i, _ in ranker.rank("без совпадений", [1, 0])] == [0, 1, 2, 3]
 
 
 @pytest.mark.real_ml

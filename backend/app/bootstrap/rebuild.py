@@ -7,6 +7,7 @@ from itertools import batched
 from typing import Any
 
 from app.collector.normalizer import InvalidVacancyError, normalize
+from app.ml.e4 import E4CoverageEngine
 from app.ml.vacancy_text import content_hash as legacy_content_hash
 from app.repositories.postgres.candidate_index import document_features, publish_documents
 from app.repositories.postgres.requirement_rows import (
@@ -133,12 +134,24 @@ async def rebuild(container: Any, pid: str, limit: int | None = None) -> str:
 
 
 async def store_missing_groups(container: Any, groups: Any) -> None:
-    """Reuse the existing requirement embedding cache for logical representatives."""
+    """Reuse the existing requirement gate and embedding caches for logical representatives."""
     repo = container.repos.vacancies
-    texts = list(dict.fromkeys(r.text for reqs in groups.values() for r in reqs))
+    ml = container.ml
+    if isinstance(ml.scorer, E4CoverageEngine):
+        scorable = list(dict.fromkeys(r.text for reqs in groups.values() for r in reqs if r.should_score))
+        gate_ver = ml.scorer.gate.version
+        decisions = await repo.get_gate_decisions(gate_ver, scorable)
+        missing_gate = [t for t in scorable if t not in decisions]
+        if missing_gate:
+            fresh_gate = await ml.run(ml.scorer.gate.score_many, missing_gate)
+            await repo.save_gate_decisions(gate_ver, fresh_gate)
+            decisions.update(fresh_gate)
+        texts = [t for t in scorable if decisions[t][1]]
+    else:
+        texts = list(dict.fromkeys(r.text for reqs in groups.values() for r in reqs))
     missing = await repo.missing_requirement_vectors(texts)
     for batch in batched(missing, REQUIREMENT_BATCH_SIZE):
-        await store_requirement_batch(container.ml, repo, batch)
+        await store_requirement_batch(ml, repo, batch)
 
 
 async def stage_resumes(container: Any) -> None:

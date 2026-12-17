@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable
 from dataclasses import asdict
 from datetime import UTC
@@ -143,13 +144,16 @@ class PgMatchRunRepository:
                 if v.requirement is not None and v.requirement.should_score
             ]
             if rows:
+                positive = (RequirementStatus.COVERED, RequirementStatus.PARTIALLY_COVERED)
                 await conn.execute(
                     "INSERT INTO requirement_coverage (resume_id, requirement_id, model_id, status, score, "
-                    "best_fragment_id, computed_at, confidence) "
-                    "SELECT $1, q.id, $2, t.status, least(1, greatest(0, t.score)), f.id, $3, t.confidence "
+                    "best_fragment_id, computed_at, confidence, quote_text, quote_spans, decision_source) "
+                    "SELECT $1, q.id, $2, t.status, least(1, greatest(0, t.score)), f.id, $3, t.confidence, "
+                    "t.quote_text, t.quote_spans::jsonb, t.decision_source "
                     "FROM unnest($4::text[], $5::text[], $6::int[], $7::int[], $8::text[], "
-                    "$9::real[], $10::int[], $12::int[], $13::real[]) "
-                    "AS t(source_id, field, s, e, status, score, ord, item_index, confidence) "
+                    "$9::real[], $10::int[], $12::int[], $13::real[], $14::text[], $15::text[], $16::text[]) "
+                    "AS t(source_id, field, s, e, status, score, ord, item_index, confidence, "
+                    "quote_text, quote_spans, decision_source) "
                     "JOIN vacancy v ON v.source_id = t.source_id "
                     "JOIN vacancy_requirement q ON q.vacancy_id = v.id AND q.extractor_model_id = $11 "
                     "AND q.source_field = t.field AND q.span_start = t.s AND q.span_end = t.e "
@@ -157,7 +161,9 @@ class PgMatchRunRepository:
                     "LEFT JOIN resume_fragment f ON f.resume_id = $1 AND f.ord = t.ord "
                     "ON CONFLICT (resume_id, requirement_id, model_id) DO UPDATE SET status = EXCLUDED.status, "
                     "score = EXCLUDED.score, best_fragment_id = EXCLUDED.best_fragment_id, "
-                    "computed_at = EXCLUDED.computed_at, confidence = EXCLUDED.confidence",
+                    "computed_at = EXCLUDED.computed_at, confidence = EXCLUDED.confidence, "
+                    "quote_text = EXCLUDED.quote_text, quote_spans = EXCLUDED.quote_spans, "
+                    "decision_source = EXCLUDED.decision_source",
                     run.resume_id,
                     ce_id,
                     run.created_at,
@@ -171,6 +177,14 @@ class PgMatchRunRepository:
                     ner_id,
                     [v.requirement.source_item_index for _, v in rows if v.requirement],
                     [v.confidence for _, v in rows],
+                    [v.resume_quote if v.status in positive else None for _, v in rows],
+                    [
+                        json.dumps([[int(a), int(b)] for a, b in v.quote_spans])
+                        if v.status in positive and v.quote_spans
+                        else None
+                        for _, v in rows
+                    ],
+                    [v.decision_source for _, v in rows],
                 )
             if results:
                 await conn.execute(
@@ -200,7 +214,8 @@ class PgMatchRunRepository:
                 "SELECT i.rank, v.source_id, v.published_at, i.retrieval_score, "
                 "r.requirement_type, r.text, r.source_field, r.span_start, r.span_end, r.is_preferred, "
                 "r.source_item_index, r.confidence, r.modality, r.offset_schema, r.review, "
-                "c.status, c.score, c.confidence AS verdict_confidence, f.ord, f.text AS quote "
+                "c.status, c.score, c.confidence AS verdict_confidence, f.ord, "
+                "coalesce(c.quote_text, f.text) AS quote, c.quote_spans, c.decision_source "
                 "FROM recommendation_item i JOIN vacancy v ON v.id = i.vacancy_id "
                 "LEFT JOIN vacancy_requirement r ON r.vacancy_id = v.id AND r.extractor_model_id = $2 "
                 "AND r.is_representative "
@@ -224,6 +239,7 @@ class PgMatchRunRepository:
                 continue
             requirement = occurrence_from_row(row)
             status = status_from_db(row["status"]) if row["status"] else RequirementStatus.NOT_ASSESSABLE
+            raw_spans = row["quote_spans"] or ()
             verdicts[rank].append(
                 RequirementVerdict(
                     len(verdicts[rank]) + 1,
@@ -235,6 +251,8 @@ class PgMatchRunRepository:
                     row["ord"],
                     row["verdict_confidence"],
                     evaluation_error=row["status"] is None and requirement.should_score,
+                    quote_spans=tuple((int(pair[0]), int(pair[1])) for pair in raw_spans),
+                    decision_source=row["decision_source"],
                 )
             )
         # Older runs may have used a different denominator.

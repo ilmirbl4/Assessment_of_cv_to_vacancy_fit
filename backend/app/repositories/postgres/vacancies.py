@@ -26,7 +26,8 @@ from app.domain.models import (
 )
 from app.domain.ner_input import NerInput
 from app.ml.artifacts import fingerprint
-from app.ml.retrieval import CANDIDATE_DEPTH, CANDIDATE_LIMIT, fuse
+from app.ml.e4 import gate_text_hash
+from app.ml.retrieval import CANDIDATE_COSINE_THRESHOLD, CANDIDATE_DEPTH, CANDIDATE_LIMIT, fuse
 from app.ml.vacancy_text import content_hash as legacy_content_hash
 from app.reference import Option, normalize_label
 from app.repositories.errors import ConcurrentVacancyUpdateError
@@ -299,9 +300,18 @@ class PgVacancyRepository:
             found.sort(key=lambda c: (-c.score, -c.published_at.toordinal(), c.id))
             return found[:limit]
         found.sort(key=lambda c: (-c.score, c.id))
+        dense_top = found[:depth]
+        dense_scores = {c.id: c.score for c in dense_top}
         dates = {row["source_id"]: row["published_at"] for row in (*dense, *sparse)}
-        ranked = fuse([c.id for c in found[:depth]], [row["source_id"] for row in sparse], min(limit, CANDIDATE_LIMIT))
-        return [VacancyCandidate(key, dates[key], score) for key, score in ranked]
+        sparse_ids = [row["source_id"] for row in sparse]
+        fused = fuse([c.id for c in dense_top], sparse_ids, len(dense_top) + len(sparse_ids))
+        cap = min(limit, CANDIDATE_LIMIT)
+        passed = [
+            VacancyCandidate(key, dates[key], score)
+            for key, score in fused
+            if key in dense_scores and dense_scores[key] >= CANDIDATE_COSINE_THRESHOLD
+        ]
+        return passed[:cap]
 
     async def get_ingest_states(self, ids: Collection[str], model_version: str) -> dict[str, IngestState]:
         """Состояние вакансий; ``analysis_fresh`` — активна, совпала ``model_version`` и есть вектор активной модели."""
@@ -374,6 +384,43 @@ class PgVacancyRepository:
                 (self._requirement_key(text), self._active.bi_id, self._active.bi_dim, vector_to_text(vector))
                 for text, vector in sorted(vectors.items())
             ],
+        )
+
+    async def get_gate_decisions(self, gate_version: str, texts: Collection[str]) -> dict[str, tuple[float, bool]]:
+        """Читает кешированные решения Gate LR (p_na, is_assessable) для текущей версии gate."""
+        if not texts:
+            return {}
+        by_hash: dict[str, list[str]] = {}
+        for text in texts:
+            by_hash.setdefault(gate_text_hash(text), []).append(text)
+        rows = await self._db.pool.fetch(
+            "SELECT text_hash, p_na, is_assessable FROM requirement_gate_cache "
+            "WHERE gate_version = $1 AND text_hash = ANY($2::text[])",
+            gate_version,
+            list(by_hash),
+        )
+        out: dict[str, tuple[float, bool]] = {}
+        for row in rows:
+            decision = (float(row["p_na"]), bool(row["is_assessable"]))
+            for text in by_hash[row["text_hash"]]:
+                out[text] = decision
+        return out
+
+    async def save_gate_decisions(
+        self, gate_version: str, decisions: Mapping[str, tuple[float, bool]]
+    ) -> None:
+        """Записывает версионированные решения Gate LR (p_na, is_assessable)."""
+        if not decisions:
+            return
+        by_hash: dict[str, tuple[float, bool]] = {}
+        for text, decision in decisions.items():
+            by_hash[gate_text_hash(text)] = (float(decision[0]), bool(decision[1]))
+        await self._db.pool.executemany(
+            """INSERT INTO requirement_gate_cache(gate_version, text_hash, p_na, is_assessable)
+            VALUES($1, $2, $3, $4)
+            ON CONFLICT(gate_version, text_hash) DO UPDATE
+            SET p_na = EXCLUDED.p_na, is_assessable = EXCLUDED.is_assessable, computed_at = now()""",
+            [(gate_version, key, p_na, is_ok) for key, (p_na, is_ok) in sorted(by_hash.items())],
         )
 
     # ---------- запись ----------

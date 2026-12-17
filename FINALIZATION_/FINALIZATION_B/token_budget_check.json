@@ -1,0 +1,38 @@
+{
+  "red_w256": {
+    "n": 38,
+    "max": 256,
+    "min": 74,
+    "sizes_hash": "214df7ec11b39c005874f39061eb94fc918f19f4fd12077d182e80d9a6d983ad"
+  },
+  "red_w32": {
+    "n": 283,
+    "max": 32,
+    "min": 9,
+    "sizes_hash": "e14999a78d4e0c24aee9384898c8d3395f74e84cf859aae95b3814bdfcf47f31"
+  },
+  "red_w64": {
+    "n": 143,
+    "max": 64,
+    "min": 22,
+    "sizes_hash": "5be0b9e772265be3723415fea8d125af2bf2c9d6d30bf5a1be315bd086c33eba"
+  },
+  "red_sem64": {
+    "n": 178,
+    "max": 48,
+    "min": 12,
+    "sizes_hash": "716d9ce305ec4b71ee66d3a0fe2daed602a182472361e3d07981dac135d0aa8a"
+  },
+  "full_w256": {
+    "n": 74,
+    "max": 256,
+    "min": 68,
+    "sizes_hash": "9b504e579de078e1a797185360307dade969b34d9e1a32ab5857d71d6f98abc6"
+  },
+  "full_w64": {
+    "n": 286,
+    "max": 64,
+    "min": 18,
+    "sizes_hash": "bf6572284d8fc2cdc3e0ca8f6c11b4769100ce0d9b15dc36626df5a6e319d41e"
+  }
+}
