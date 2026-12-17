@@ -81,7 +81,7 @@ class Monitoring:
                 AS b(source_id,content_hash,embedding_hash,legacy_hash)
             LEFT JOIN vacancy v ON v.source_id=b.source_id
             LEFT JOIN vacancy_embedding e ON e.vacancy_id=v.id AND e.model_id=$3 AND e.dim=$4
-                AND (e.embedding_input_hash=b.embedding_hash OR e.content_hash=b.legacy_hash)
+                AND (e.embedding_input_hash=b.embedding_hash OR (NOT $10 AND e.content_hash=b.legacy_hash))
             LEFT JOIN vacancy_analysis a ON a.vacancy_id=v.id AND a.pipeline_id=$6
                 AND a.content_hash=b.content_hash AND a.ner_id=$7
             LEFT JOIN staged_vacancy s ON s.vacancy_id=v.id AND s.job_id=$5 AND s.content_hash=v.content_hash
@@ -95,6 +95,7 @@ class Monitoring:
             ids.ner_id,
             [v.embedding_input_hash for v in vacancies],
             [legacy_content_hash(v.title, v.requirements, v.duties) for v in vacancies],
+            c.ml.hybrid_retrieval,
         )
         embeddings: dict[str, Sequence[float]] = {}
         requirements: dict[str, list[dict[str, str]]] = {}
@@ -118,7 +119,7 @@ class Monitoring:
             ]
         )
 
-    async def prepare_reference(self, rebuild_job: str) -> Any:
+    async def prepare_reference(self, rebuild_job: str, *, publish_progress: bool = True) -> Any:
         """Verifies the reference package and reuses compatible cached features."""
         c = self.c
         db = c.database
@@ -129,7 +130,7 @@ class Monitoring:
             if await asyncio.to_thread(checksum, root / name) != sha:
                 raise ValueError("Повреждён эталон: " + name)
         total = manifest["count"]
-        if total != 20000:
+        if total <= 0 or (s.app_env != "test" and total != 20000):
             raise ValueError("Общий эталон должен содержать 20000 вакансий")
         self.reference_id = manifest["reference_id"]
         self.manifest = manifest
@@ -157,17 +158,18 @@ class Monitoring:
                     await self._store_reference_batch(rows)
                     saved.update((source_id, content_hash) for source_id, content_hash, _ in rows)
                     updated = True
-        await db.pool.execute(
-            "UPDATE pipeline_state SET phase='reference',progress=$1,total=$2,updated_at=now()",
-            min(len(saved), total),
-            total,
-        )
+        if publish_progress:
+            await db.pool.execute(
+                "UPDATE pipeline_state SET phase='reference',progress=$1,total=$2,updated_at=now()",
+                min(len(saved), total),
+                total,
+            )
         seen: set[str] = set()
         seen_values: set[str] = set()
         for batch in batched(records(root / "vacancies.jsonl.gz", s.json_max_bytes), REFERENCE_BATCH_SIZE):
             pending = []
             for raw in batch:
-                norm = normalize(raw, seen_values)
+                norm = normalize(raw, seen_values, use_r03=c.ml.hybrid_retrieval)
                 if norm.id in seen:
                     raise ValueError("Повтор source_id в эталоне")
                 seen.add(norm.id)
@@ -176,10 +178,11 @@ class Monitoring:
             if pending:
                 await self._prepare_reference_batch(pending, rebuild_job)
                 updated = True
-                await db.pool.execute(
-                    "UPDATE pipeline_state SET progress=greatest(progress,$1),updated_at=now()",
-                    min(len(seen), total),
-                )
+                if publish_progress:
+                    await db.pool.execute(
+                        "UPDATE pipeline_state SET progress=greatest(progress,$1),updated_at=now()",
+                        min(len(seen), total),
+                    )
         if len(seen) != total:
             raise ValueError("Неполный эталон")
         cache_key = "reference:" + self.reference_id + ":" + self.feature_id

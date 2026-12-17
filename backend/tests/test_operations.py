@@ -119,6 +119,26 @@ def test_COL_09_incremental_retry_and_closure(make_stand, record_property):
         assert all(run["finished_at"] for run in runs.values())
 
 
+def test_capped_initial_collection_keeps_source_checkpoint(make_stand, tmp_path):
+    source = tmp_path / "snapshot.json"
+    source.write_text(json.dumps({"vacancies": [vacancy(n, prefix="cap") for n in range(1, 5)]}))
+    settings = {
+        "initial_vacancies_path": str(source),
+        "initial_vacancies_limit": 3,
+        "collector_batch_size": 2,
+        "monitoring_defer_reference": True,
+    }
+    with make_stand(overrides=settings) as stand:
+        status = stand.client.get(API + "/status").json()
+        assert (status["phase"], status["matching_ready"], status["progress"], status["total"]) == ("ready", True, 3, 3)
+        assert stand.sql("SELECT count(*) FROM vacancy WHERE is_active") == 3
+        assert stand.sql("SELECT cursor FROM source_batch WHERE NOT complete") == 3
+        (Path(stand.settings.incremental_vacancies_dir) / source.name).write_bytes(source.read_bytes())
+        assert run_api_collection(stand)[1]
+        assert stand.sql("SELECT cursor FROM source_batch WHERE complete") == 4
+        assert stand.sql("SELECT count(*) FROM vacancy WHERE is_active") == 4
+
+
 def test_COL_10_recover_interrupted_json_and_repeat(stand, monkeypatch):
     folder = Path(stand.settings.incremental_vacancies_dir)
     (folder / "test.json").write_text(

@@ -70,8 +70,11 @@ class Settings(BaseSettings):
     match_phrases_per_requirement: int = Field(default=3, ge=1)
     ml_covered_threshold: float = 0.75
     ml_partial_threshold: float = 0.45
-    ml_cross_encoder_path: str = "/models/mmarco-mMiniLMv2-L12-H384-v1"
-    ml_bi_encoder_path: str = "/models/USER-bge-m3"
+    ml_cross_encoder_path: str = "/models/rubert-mini-frida-stage2-onnx"
+    ml_frida_batch_size: int = Field(default=2, ge=1, le=64)
+    ml_frida_threads: int = Field(default=6, ge=1, le=6)
+    ml_frida_sort_by_length: bool = True
+    ml_bi_encoder_path: str = "/models/user2-base"
     ml_ner_path: str = "/models/gliner-n13"
     ml_ner_python: str = "/opt/ner/bin/python"
     ml_ner_threads: int = Field(default=4, ge=1, le=4)
@@ -80,16 +83,17 @@ class Settings(BaseSettings):
     ml_cross_encoder_workers: int = Field(default=4, ge=1, le=4)
     trudvsem_base_url: str = "https://opendata.trudvsem.ru/api/v1"
     collector_enabled: bool = True
+    collector_bootstrap_api: bool = True
     collector_incremental_interval_min: int = 2880
     collector_full_run_time: str = "03:00"
     collector_workers: int = Field(default=4, ge=1, le=4)
     collector_industries: str = ""
     collector_min_coverage: float = 0.98
 
-    ml_embedding_dim: int = Field(default=1024, ge=1, le=4000)
-    ml_encoder_max_tokens: int = Field(default=8192, ge=8)
-    ml_encoder_overlap: int = Field(default=64, ge=0)
-    ml_encoder_batch_size: int = Field(default=2, ge=1)
+    ml_embedding_dim: int = Field(default=768, ge=1, le=4000)
+    ml_encoder_max_tokens: int = Field(default=512, ge=8)
+    ml_encoder_overlap: int = Field(default=0, ge=0)
+    ml_encoder_batch_size: int = Field(default=4, ge=1)
     ml_encoder_short_batch_size: int = Field(default=24, ge=1)
     ml_ner_max_tokens: int | None = Field(default=None, ge=8)
     ml_ner_overlap: int | None = Field(default=None, ge=0)
@@ -98,6 +102,7 @@ class Settings(BaseSettings):
     ml_manifest_path: str = "/models/manifest.json"
     collector_source: Literal["api", "json"] = "json"
     initial_vacancies_path: str = "/data/demo/initial.json"
+    initial_vacancies_limit: int | None = Field(default=None, ge=1)
     incremental_vacancies_dir: str = "/data/input/incremental"
     collector_batch_size: int = Field(default=32, ge=1, le=256)
     collector_retry_s: int = Field(default=300, ge=1)
@@ -106,6 +111,7 @@ class Settings(BaseSettings):
     collector_tick_s: float = Field(default=10, gt=0)
     json_max_bytes: int = Field(default=256 * 1024 * 1024, ge=1)
     monitoring_reference_path: str = "/data/reference"
+    monitoring_defer_reference: bool = False
     monitoring_min_samples: int = Field(default=100, ge=10)
     monitoring_bins: int = Field(default=10, ge=2)
     monitoring_psi_threshold: float = Field(default=0.2, gt=0)

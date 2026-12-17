@@ -54,6 +54,7 @@ class RequirementStatus(StrEnum):
     COVERED = "covered"
     PARTIALLY_COVERED = "partially_covered"
     NOT_COVERED = "not_covered"
+    NOT_ASSESSABLE = "not_assessable"
 
 
 class RunMode(StrEnum):
@@ -243,6 +244,7 @@ class Vacancy:
     content_hash: bytes = b""
     embedding_input_hash: bytes = b""
     ner_input: NerInput | None = None
+    retrieval_text: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,6 +329,8 @@ class RequirementVerdict:
     requirement: VacancyRequirement | None = None
     score: float = 0.0
     fragment_ord: int | None = None
+    confidence: float | None = None
+    evaluation_error: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,6 +342,10 @@ class MatchResult:
     verdicts: tuple[RequirementVerdict, ...]
     coverage_score: float | None = 0.0
     retrieval_score: float = 0.0
+
+    def sort_key(self, published_ordinal: int) -> tuple[bool, int, int, str]:
+        """Единый порядок новой и сохранённой выдачи, без оценки в конце."""
+        return self.match_percent is None, -(self.match_percent or 0), -published_ordinal, self.vacancy_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -423,3 +431,4 @@ class NormalizedVacancy:
     content_hash: bytes = b""
     embedding_input_hash: bytes = b""
     ner_input: NerInput = field(default_factory=NerInput)
+    retrieval_text: str | None = None

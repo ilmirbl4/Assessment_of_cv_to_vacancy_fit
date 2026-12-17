@@ -18,8 +18,10 @@ from app.domain.models import (
     MatchingEvent,
     MatchResult,
     MatchRun,
+    RequirementStatus,
     RequirementVerdict,
 )
+from app.ml.matcher import coverage_summary
 from app.repositories.errors import AlreadyExistsError
 from app.repositories.postgres._mapping import status_from_db, status_to_db
 from app.repositories.postgres.registry import ActiveModels
@@ -131,7 +133,7 @@ class PgMatchRunRepository:
                     list(range(1, len(results) + 1)),
                     [r.vacancy_id for r in results],
                     [r.retrieval_score for r in results],
-                    [min(1.0, max(0.0, r.coverage_score or 0.0)) for r in results],
+                    [r.coverage_score for r in results],
                     [r.match_percent for r in results],
                 )
             rows = [
@@ -143,11 +145,11 @@ class PgMatchRunRepository:
             if rows:
                 await conn.execute(
                     "INSERT INTO requirement_coverage (resume_id, requirement_id, model_id, status, score, "
-                    "best_fragment_id, computed_at) "
-                    "SELECT $1, q.id, $2, t.status, least(1, greatest(0, t.score)), f.id, $3 "
+                    "best_fragment_id, computed_at, confidence) "
+                    "SELECT $1, q.id, $2, t.status, least(1, greatest(0, t.score)), f.id, $3, t.confidence "
                     "FROM unnest($4::text[], $5::text[], $6::int[], $7::int[], $8::text[], "
-                    "$9::real[], $10::int[], $12::int[]) "
-                    "AS t(source_id, field, s, e, status, score, ord, item_index) "
+                    "$9::real[], $10::int[], $12::int[], $13::real[]) "
+                    "AS t(source_id, field, s, e, status, score, ord, item_index, confidence) "
                     "JOIN vacancy v ON v.source_id = t.source_id "
                     "JOIN vacancy_requirement q ON q.vacancy_id = v.id AND q.extractor_model_id = $11 "
                     "AND q.source_field = t.field AND q.span_start = t.s AND q.span_end = t.e "
@@ -155,7 +157,7 @@ class PgMatchRunRepository:
                     "LEFT JOIN resume_fragment f ON f.resume_id = $1 AND f.ord = t.ord "
                     "ON CONFLICT (resume_id, requirement_id, model_id) DO UPDATE SET status = EXCLUDED.status, "
                     "score = EXCLUDED.score, best_fragment_id = EXCLUDED.best_fragment_id, "
-                    "computed_at = EXCLUDED.computed_at",
+                    "computed_at = EXCLUDED.computed_at, confidence = EXCLUDED.confidence",
                     run.resume_id,
                     ce_id,
                     run.created_at,
@@ -168,6 +170,7 @@ class PgMatchRunRepository:
                     [v.fragment_ord for _, v in rows],
                     ner_id,
                     [v.requirement.source_item_index for _, v in rows if v.requirement],
+                    [v.confidence for _, v in rows],
                 )
             if results:
                 await conn.execute(
@@ -186,16 +189,18 @@ class PgMatchRunRepository:
         async with self._db.pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
             head = await conn.fetchrow(
                 "SELECT run_id, resume_id, filters, candidates_k, computed_at, cross_encoder_id "
-                "FROM recommendation_set WHERE user_id = $1",
+                "FROM recommendation_set WHERE user_id = $1 AND cross_encoder_id=$2 AND bi_encoder_id=$3",
                 user_id,
+                self._active.ce_id,
+                self._active.bi_id,
             )
             if head is None:
                 return None
             rows = await conn.fetch(
-                "SELECT i.rank, v.source_id, i.match_percent, i.coverage_score, i.retrieval_score, "
+                "SELECT i.rank, v.source_id, v.published_at, i.retrieval_score, "
                 "r.requirement_type, r.text, r.source_field, r.span_start, r.span_end, r.is_preferred, "
                 "r.source_item_index, r.confidence, r.modality, r.offset_schema, r.review, "
-                "c.status, c.score, f.ord, f.text AS quote "
+                "c.status, c.score, c.confidence AS verdict_confidence, f.ord, f.text AS quote "
                 "FROM recommendation_item i JOIN vacancy v ON v.id = i.vacancy_id "
                 "LEFT JOIN vacancy_requirement r ON r.vacancy_id = v.id AND r.extractor_model_id = $2 "
                 "AND r.is_representative "
@@ -208,19 +213,17 @@ class PgMatchRunRepository:
                 head["resume_id"],
                 head["cross_encoder_id"],
             )
-        results: dict[int, MatchResult] = {}
+        results: dict[int, asyncpg.Record] = {}
         verdicts: dict[int, list[RequirementVerdict]] = {}
         for row in rows:
             rank = row["rank"]
             if rank not in results:
-                results[rank] = MatchResult(
-                    row["source_id"], row["match_percent"], (), row["coverage_score"], row["retrieval_score"]
-                )
+                results[rank] = row
                 verdicts[rank] = []
             if row["text"] is None:
                 continue
             requirement = occurrence_from_row(row)
-            status = status_from_db(row["status"] or "not_covered")
+            status = status_from_db(row["status"]) if row["status"] else RequirementStatus.NOT_ASSESSABLE
             verdicts[rank].append(
                 RequirementVerdict(
                     len(verdicts[rank]) + 1,
@@ -230,12 +233,21 @@ class PgMatchRunRepository:
                     requirement,
                     row["score"] or 0.0,
                     row["ord"],
+                    row["verdict_confidence"],
+                    evaluation_error=row["status"] is None and requirement.should_score,
                 )
             )
-        ordered = tuple(
-            MatchResult(r.vacancy_id, r.match_percent, tuple(verdicts[rank]), r.coverage_score, r.retrieval_score)
-            for rank, r in sorted(results.items())
-        )
+        # Older runs may have used a different denominator.
+        restored = []
+        dates = {row["source_id"]: row["published_at"].toordinal() for row in results.values()}
+        for rank, result in results.items():
+            items = tuple(verdicts[rank])
+            coverage = coverage_summary(items)
+            restored.append(
+                MatchResult(result["source_id"], coverage.percent, items, coverage.lower, result["retrieval_score"])
+            )
+        restored.sort(key=lambda result: result.sort_key(dates[result.vacancy_id]))
+        ordered = tuple(restored)
         filters = MatchFilters(**head["filters"])
         return MatchRun(
             str(head["run_id"]),

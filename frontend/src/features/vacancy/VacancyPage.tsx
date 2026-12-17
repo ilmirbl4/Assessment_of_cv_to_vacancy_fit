@@ -127,9 +127,7 @@ export function VacancyPage() {
           ) : null}
           {v.coverage_partial ? (
             <Alert variant="warning">
-              {v.match_percent === null
-                ? 'Для этой вакансии процент соответствия не рассчитан. Условия требуют ручной проверки.'
-                : 'Оценка частичная. Процент рассчитан по проверяемым условиям.'}
+              Часть условий требует ручной проверки.
             </Alert>
           ) : null}
           {v.has_ready_resume || v.match_percent !== null || v.coverage_partial ? (

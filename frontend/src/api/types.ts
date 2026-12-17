@@ -52,8 +52,9 @@ export interface VacancyCard {
   employer_name: string;
   region_name: string;
   published_at: string;
-  match_percent: number;
+  match_percent: number | null;
   coverage_partial?: boolean;
+  unassessed_count?: number;
 }
 
 export interface MatchPage {
@@ -68,7 +69,7 @@ export interface MatchPage {
 }
 
 /** Вердикт кросс-энкодера по паре «требование — фраза резюме». */
-export type RequirementStatus = 'covered' | 'partially_covered' | 'not_covered';
+export type RequirementStatus = 'covered' | 'partially_covered' | 'not_covered' | 'not_assessable';
 export type Modality = 'REQUIRED' | 'PREFERRED' | 'NOT_REQUIRED' | 'UNSPECIFIED';
 
 export interface RequirementReview {
@@ -101,13 +102,18 @@ export interface Requirement {
   status: RequirementStatus;
   /** Фраза резюме, которой кросс-энкодер покрывает требование; null для `not_covered`. */
   resume_quote: string | null;
+  resume_quote_span?: { ord: number; span_start: number; span_end: number } | null;
+  confidence?: number | null;
   evaluated?: boolean;
+  evaluation_error?: boolean;
   modality?: Modality | null;
   occurrences?: RequirementOccurrence[];
 }
 
 export interface VacancyDetail extends Omit<VacancyCard, 'match_percent'> {
   match_percent: number | null;
+  score_known?: number | null;
+  score_lower?: number | null;
   source_url: string;
   is_active: boolean;
   is_favorite: boolean;

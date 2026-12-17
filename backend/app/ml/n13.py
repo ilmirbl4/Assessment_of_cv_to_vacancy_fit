@@ -46,6 +46,7 @@ class N13RequirementExtractor:
             "OMP_NUM_THREADS": "1",
             "MKL_NUM_THREADS": "1",
         }
+        self._env.pop("PYTHONPATH", None)  # Keep the worker on its own pinned Transformers runtime.
         self._lock = Lock()
         self._process: subprocess.Popen[bytes] | None = None
         self._response_buffer = bytearray()

@@ -9,7 +9,14 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from app.bootstrap.rebuild import SOURCE_REVISION, apply_staged, rebuild, require_complete, stage_resumes
+from app.bootstrap.rebuild import (
+    SOURCE_REVISION,
+    activate_ce_only,
+    apply_staged,
+    rebuild,
+    require_complete,
+    stage_resumes,
+)
 from app.bootstrap.rollback import rollback
 from app.bootstrap.service import BOOTSTRAP_LOCK
 from app.collector.controller import COLLECTION_LOCK
@@ -82,23 +89,31 @@ async def run(args: argparse.Namespace, settings: Settings) -> None:
                 current = await plan(db, container.pipeline_id)
                 if not current["vacancies"]:
                     raise RuntimeError("Пустую БД инициализирует обычный запуск backend")
-                await container.repos.models.stage(model_specs(container.ml, settings))
+                previous = await container.repos.models.stage(model_specs(container.ml, settings))
+                if args.action == "activate-ce":
+                    reused = await activate_ce_only(container, previous)
+                    print(json.dumps({**await plan(db, container.pipeline_id), "reused": reused}, ensure_ascii=False))
+                    return
                 if args.action == "backfill":
                     job = await rebuild(container, container.pipeline_id, args.limit)
                     if args.reference:
                         await container.monitoring.prepare_reference(job)
                     print(json.dumps(await plan(db, container.pipeline_id), ensure_ascii=False))
                     return
-                report = read_json(args.parity_report)
-                model = Path(settings.ml_ner_path)
-                if (
-                    report.get("passed") is not True
-                    or report.get("version") != container.ml.extractor.version
-                    or report.get("documents") != 158
-                    or report.get("mismatches") != 0
-                    or report.get("validation_sha256") != read_json(model / MANIFEST)["validation_sha256"]
-                ):
-                    raise ValueError("Для активации нужен успешный отчёт verify_ner для этой версии N13")
+                active_ner = await conn.fetchval("SELECT id FROM ml_model WHERE kind='ner' AND status='active'")
+                if active_ner != container.repos.models._active.ner_id:
+                    if args.parity_report is None:
+                        raise ValueError("Для смены NER передайте --parity-report от verify_ner")
+                    report = read_json(args.parity_report)
+                    model = Path(settings.ml_ner_path)
+                    if (
+                        report.get("passed") is not True
+                        or report.get("version") != container.ml.extractor.version
+                        or report.get("documents") != 158
+                        or report.get("mismatches") != 0
+                        or report.get("validation_sha256") != read_json(model / MANIFEST)["validation_sha256"]
+                    ):
+                        raise ValueError("Для активации нужен успешный отчёт verify_ner для этой версии N13")
                 job = "rebuild:" + container.pipeline_id
                 await require_complete(conn, container, job)
                 await stage_resumes(container)
@@ -128,7 +143,8 @@ def main() -> None:
     backfill = modes.add_parser("backfill")
     backfill.add_argument("--limit", type=int)
     backfill.add_argument("--reference", action="store_true", help="Also prepare monitoring reference features")
-    modes.add_parser("activate").add_argument("--parity-report", type=Path, required=True)
+    modes.add_parser("activate").add_argument("--parity-report", type=Path, help="Required when changing active NER")
+    modes.add_parser("activate-ce", help="Activate only the scorer on a ready compatible corpus")
     modes.add_parser("rollback").add_argument("--pipeline-id", required=True)
     args = parser.parse_args()
     if args.action == "backfill" and args.limit is not None and args.limit < 1:

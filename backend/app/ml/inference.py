@@ -272,7 +272,8 @@ class Inference:
         else:
             from transformers import AutoModelForTokenClassification, AutoTokenizer
 
-            self.tokenizer = AutoTokenizer.from_pretrained(path, use_fast=True, local_files_only=True)
+            tokenizer_factory: Any = AutoTokenizer
+            self.tokenizer = tokenizer_factory.from_pretrained(path, use_fast=True, local_files_only=True)
             self.model, loading = AutoModelForTokenClassification.from_pretrained(
                 path, local_files_only=True, output_loading_info=True
             )

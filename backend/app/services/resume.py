@@ -33,12 +33,24 @@ log = logging.getLogger("app.resume")
 EXTRACT_TIMEOUT_S = 10
 MSG_PROCESSING_FAILED = "Не удалось обработать резюме. Загрузите другой файл."
 MSG_NO_PHRASES = "В резюме не найдено описания опыта и навыков."
+MAX_RESUME_CHUNKS = 400
+MSG_TOO_MANY_CHUNKS = "Резюме слишком длинное для обработки. Загрузите более короткий документ."
 MSG_TIMEOUT = "Обработка резюме заняла слишком много времени. Загрузите файл ещё раз."
 
 
-def analyse_resume(ml: MlComponents, text: str) -> tuple[tuple[ResumeFragment, ...], Embedding]:
-    """Режет резюме на фрагменты и считает вектор всего текста (общий для загрузки и подбора)."""
-    return tuple(ml.segmenter.split(text)), ml.bi_encoder.encode([text])[0]
+class ResumeChunkLimitError(ValueError):
+    """The resume exceeds the supported number of chunks."""
+
+
+def analyse_resume(ml: MlComponents, text: str) -> tuple[tuple[ResumeFragment, ...], Embedding, list[Embedding]]:
+    """Encode the resume as a query and its windows as documents."""
+    fragments = tuple(ml.segmenter.split(text))
+    if len(fragments) > MAX_RESUME_CHUNKS:
+        raise ResumeChunkLimitError(MSG_TOO_MANY_CHUNKS)
+    if not ml.hybrid_retrieval:
+        embedding, *vectors = ml.encode([text, *[f.text for f in fragments]], "document")
+        return fragments, embedding, vectors
+    return fragments, ml.encode([text], "query")[0], ml.encode([f.text for f in fragments], "document")
 
 
 class ResumeService:
@@ -124,6 +136,8 @@ class ResumeService:
                 status, message, embedding = ResumeStatus.FAILED, MSG_NO_PHRASES, None
         except TimeoutError:
             status, message = ResumeStatus.FAILED, MSG_TIMEOUT
+        except ResumeChunkLimitError:
+            status, message = ResumeStatus.FAILED, MSG_TOO_MANY_CHUNKS
         except Exception:
             log.exception("Ошибка обработки резюме")
             status, message = ResumeStatus.FAILED, MSG_PROCESSING_FAILED
@@ -157,12 +171,7 @@ class ResumeService:
         if existing:
             return existing
 
-        def analyse() -> Any:
-            fragments = tuple(self._ml.segmenter.split(text))
-            vectors = self._ml.bi_encoder.encode([text, *[f.text for f in fragments]])
-            return fragments, vectors
-
-        fragments, vectors = await self._ml.run(analyse)
+        fragments, embedding, vectors = await self._ml.run(analyse_resume, self._ml, text)
         async with db.pool.acquire() as conn, conn.transaction():
             # A concurrent replacement/deletion must not resurrect personal data.
             if not await conn.fetchval("SELECT id FROM resume WHERE id=$1 FOR UPDATE", resume_id):
@@ -175,8 +184,8 @@ class ResumeService:
                 self._ml.resume_model_version,
                 self._repos.resumes._active.bi_id,
                 self._ml.bi_encoder.dim,
-                vector_to_text(vectors[0]),
-                [{**asdict(f), "embedding": list(v)} for f, v in zip(fragments, vectors[1:], strict=False)],
+                vector_to_text(embedding),
+                [{**asdict(f), "embedding": list(v)} for f, v in zip(fragments, vectors, strict=True)],
                 [],
                 text,
             )

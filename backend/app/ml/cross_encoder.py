@@ -34,7 +34,8 @@ class OnnxPairScorer:
             str(Path(path) / MODEL_FILE), sess_options=options, providers=["CPUExecutionProvider"]
         )
         self._input_names = tuple(node.name for node in self._session.get_inputs())
-        self._tokenizer: Any = AutoTokenizer.from_pretrained(path, local_files_only=True)
+        tokenizer_factory: Any = AutoTokenizer
+        self._tokenizer: Any = tokenizer_factory.from_pretrained(path, local_files_only=True)
         self._batch_size = batch_size
         self._workers = workers
 

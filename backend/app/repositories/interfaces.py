@@ -162,7 +162,9 @@ class VacancyRepository(Protocol):
         """Возвращает найденные вакансии по списку идентификаторов."""
         ...
 
-    async def search_candidates(self, query: Embedding, filters: MatchFilters, limit: int) -> list[VacancyCandidate]:
+    async def search_candidates(
+        self, query: Embedding, filters: MatchFilters, limit: int, *, query_text: str = ""
+    ) -> list[VacancyCandidate]:
         """До ``limit`` активных вакансий под фильтры, ближайших к ``query``, в порядке убывания близости."""
         ...
 

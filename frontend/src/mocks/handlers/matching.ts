@@ -55,7 +55,7 @@ function buildPage(db: DbState, userId: string, run: StoredRun, page: number): M
   const ranked = run.ids
     .map((id) => VACANCIES.find((v) => v.id === id) as SeedVacancy)
     .map((v) => toCard(v, matchPercent(v, skills)))
-    .filter((v) => v.match_percent > 0);
+    .filter((v) => (v.match_percent ?? 0) > 0);
   const total = ranked.length;
   const totalPages = Math.ceil(total / PAGE_SIZE);
   const safePage = Math.min(Math.max(page, 1), Math.max(totalPages, 1));

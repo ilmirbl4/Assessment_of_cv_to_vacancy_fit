@@ -70,7 +70,7 @@ async def bootstrap(app: Any, database: Any, settings: Any, **overrides: Any) ->
                 if not initialized and existing and legacy:
                     await database.pool.execute("UPDATE pipeline_state SET initial_complete=true")
                     initialized = True
-                if not initialized:
+                if not initialized and (settings.collector_source != "api" or settings.collector_bootstrap_api):
                     await database.pool.execute(
                         """INSERT INTO processing_job(id,kind,metadata) VALUES(
                         'initial-pipeline','initial',jsonb_build_object('initial_pipeline',$1::text))
@@ -87,11 +87,16 @@ async def bootstrap(app: Any, database: Any, settings: Any, **overrides: Any) ->
                     initialized = await database.pool.fetchval("SELECT initial_complete FROM pipeline_state")
                     if not initialized:
                         raise RuntimeError("Первоначальный импорт не подтвердил готовность корпуса")
-                await container.monitoring.prepare_reference(job)
+                if not settings.monitoring_defer_reference:
+                    await container.monitoring.prepare_reference(job)
                 if current != container.pipeline_id:
                     job = await rebuild(container, container.pipeline_id, limit=0)
                     await stage_resumes(container)
                     await apply_staged(container, job, container.pipeline_id)
+                else:
+                    await database.pool.execute(
+                        "UPDATE pipeline_state SET phase='ready',progress=total,error=NULL,updated_at=now()"
+                    )
                 await container.resumes.recover_stuck()
                 app.state.bootstrap.update(phase="ready", matching_ready=True, error=None)
                 if settings.collector_enabled:
@@ -99,6 +104,12 @@ async def bootstrap(app: Any, database: Any, settings: Any, **overrides: Any) ->
                 await container.monitoring.refresh()
             finally:
                 await lock.execute("SELECT pg_advisory_unlock($1)", BOOTSTRAP_LOCK)
+        if settings.monitoring_defer_reference:
+            try:
+                await container.monitoring.prepare_reference(job, publish_progress=False)
+                await container.monitoring.refresh()
+            except Exception:
+                log.exception("Не удалось подготовить эталон мониторинга в фоне")
     except asyncio.CancelledError:
         raise
     except PipelineActivationRequiredError as exc:

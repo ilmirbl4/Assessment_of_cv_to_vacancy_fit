@@ -48,12 +48,17 @@ class VacancyAnalysis:
         self.ml, self.cache = ml, cache
 
     async def embeddings(self, batch: Sequence[NormalizedVacancy]) -> dict[str, Embedding]:
-        """Schedule bounded bi-encoder batches using the existing embedding text."""
+        """Schedule bounded bi-encoder batches using the versioned vacancy representation."""
         start = perf_counter()
         vectors: dict[str, Embedding] = {}
         for chunk in batched(batch, 16):
-            texts = [vacancy_embedding_text(v.title, v.requirements, v.duties) for v in chunk]
-            encoded = await self.ml.run(self.ml.bi_encoder.encode, texts)
+            texts = [
+                v.retrieval_text
+                if v.retrieval_text is not None
+                else vacancy_embedding_text(v.title, v.requirements, v.duties)
+                for v in chunk
+            ]
+            encoded = await self.ml.run(self.ml.encode, texts, "document")
             vectors.update(zip((v.id for v in chunk), encoded, strict=True))
         if batch:
             log.info("Vacancy embeddings: count=%s seconds=%.3f", len(batch), perf_counter() - start)

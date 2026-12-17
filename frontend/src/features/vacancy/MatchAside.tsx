@@ -19,6 +19,7 @@ export function MatchAside({ vacancy }: { vacancy: VacancyDetail }) {
   const add = useAddFavorite(vacancy.id);
   const percent = vacancy.match_percent;
   const evaluated = vacancy.requirements.filter((r) => r.evaluated !== false);
+  const unassessed = vacancy.unassessed_count ?? 0;
   const covered = evaluated.filter((r) => r.status === 'covered').length;
   const partial = evaluated.filter((r) => r.status === 'partially_covered').length;
   const tone = percent === null ? 'neutral' : (matchTone(percent) as keyof typeof toneText);
@@ -26,20 +27,24 @@ export function MatchAside({ vacancy }: { vacancy: VacancyDetail }) {
     <Card as="div" className="w-full shrink-0 lg:sticky lg:top-22 lg:w-80 lg:self-start">
       {(percent !== null || vacancy.has_ready_resume) ? (
         <>
-          <h2 className="text-sm font-medium text-text-muted">{vacancy.coverage_partial ? 'По проверяемым условиям' : 'Соответствие резюме'}</h2>
+          <h2 className="text-sm font-medium text-text-muted">Соответствие резюме</h2>
           <p className={`mt-1 text-3xl font-semibold tabular ${toneText[tone]}`}>
-            {percent === null ? '—' : formatPercent(percent)}
+            {percent === null ? 'Недостаточно данных' : formatPercent(percent)}
           </p>
           {percent === null ? null : (
             <div className="mt-3">
               <ProgressBar percent={percent} />
             </div>
           )}
-          <p className="mt-2 text-sm text-text-muted">
-            {percent === null
-              ? 'Нет условий для расчёта процента соответствия.'
-              : `Покрыто ${covered} из ${evaluated.length}${partial > 0 ? `, частично — ${partial}` : ''}`}
-          </p>
+          {percent !== null ? (
+            <p className="mt-2 text-sm text-text-muted">Полностью покрыто: {covered}. Частично: {partial}.</p>
+          ) : null}
+          {unassessed > 0 ? (
+            <p className="mt-1 text-sm text-text-muted">
+              Не оценено: {unassessed}. {percent !== null ? 'Процент показывает нижнюю оценку по всем требованиям. ' : ''}
+              Отсутствие оценки не означает, что навыка нет.
+            </p>
+          ) : null}
         </>
       ) : null}
       <div className={percent !== null ? 'mt-6' : ''}>

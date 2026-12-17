@@ -24,18 +24,21 @@ from app.domain.models import (
     RequirementStatus,
     RequirementVerdict,
     Resume,
+    ResumeFragment,
     ResumeStatus,
     User,
     Vacancy,
 )
 from app.ml.factory import MlComponents, pipeline_id
+from app.ml.frida_cross_encoder import FRIDA_COVERAGE_PROFILE
 from app.ml.matcher import MatcherConfig, RequirementMatcher
+from app.ml.retrieval import CANDIDATE_LIMIT
 from app.reference import EMPLOYMENT, EXPERIENCE, SCHEDULES
 from app.repositories.errors import AlreadyExistsError
 from app.repositories.factory import Repositories
 from app.services import errors
 from app.services.match_cache import restore, serialize
-from app.services.resume import analyse_resume
+from app.services.resume import ResumeService
 
 log = logging.getLogger("app.matching")
 
@@ -50,7 +53,7 @@ class MatchPageData:
     run: MatchRun
     page: int
     total_pages: int
-    items: list[tuple[Vacancy, int]]
+    items: list[tuple[Vacancy, MatchResult]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +65,7 @@ class VacancyDetailData:
     match_percent: int | None
     verdicts: tuple[RequirementVerdict, ...]
     has_ready_resume: bool = False
+    resume_fragments: tuple[ResumeFragment, ...] = ()
 
 
 def validate_filters(filters: MatchFilters, available_regions: set[str]) -> None:
@@ -94,13 +98,17 @@ def is_valid_vacancy_id(value: str) -> bool:
 class MatchingService:
     """Подбор, страница вакансии, избранное."""
 
-    def __init__(self, repos: Repositories, ml: MlComponents, clock: Clock, settings: Settings) -> None:
+    def __init__(
+        self, repos: Repositories, ml: MlComponents, clock: Clock, settings: Settings, resumes: ResumeService
+    ) -> None:
         """Создаёт сервис."""
         self._repos = repos
+        self._resumes = resumes
         self._ml = ml
         self._clock = clock
         self._settings = settings
         self._pipeline_id = pipeline_id(ml, settings)
+        self._cache_schema = FRIDA_COVERAGE_PROFILE["cache"] if ml.uses_frida else None
         self._matcher = RequirementMatcher(
             ml.scorer,
             MatcherConfig(
@@ -126,25 +134,11 @@ class MatchingService:
         """Пересчитывает фрагменты и вектор резюме, если версия обработки устарела (иначе другая размерность)."""
         if resume.model_version == self._ml.resume_model_version:
             return resume
-        fragments, embedding = await self._ml.run(analyse_resume, self._ml, resume.text)
-        now = self._clock.now()
-        await self._repos.resumes.complete_processing(
-            resume.user_id,
-            resume.id,
-            status=ResumeStatus.READY.value,
-            error_message=None,
-            fragments=fragments,
-            embedding=embedding,
-            model_version=self._ml.resume_model_version,
-            processed_at=now,
-        )
-        return replace(
-            resume,
-            fragments=fragments,
-            embedding=embedding,
-            model_version=self._ml.resume_model_version,
-            processed_at=now,
-        )
+        await self._resumes.process(resume)
+        current = await self._repos.resumes.get(resume.user_id)
+        if current is None or current.id != resume.id or current.status != ResumeStatus.READY:
+            raise errors.ResumeFailedError
+        return current
 
     # ---------- подбор ----------
 
@@ -155,24 +149,43 @@ class MatchingService:
         async with self._locks[user.id]:
             resume = await self._refresh_resume(await self._ready_resume(user))
             started = time.perf_counter()
-            top_n = self._settings.match_rerank_top_n
+            top_n = CANDIDATE_LIMIT if self._ml.hybrid_retrieval else self._settings.match_rerank_top_n
             if resume.embedding is None:
                 raise errors.ResumeFailedError
-            candidates = await self._repos.vacancies.search_candidates(resume.embedding, filters, top_n)
+            candidates = await self._repos.vacancies.search_candidates(
+                resume.embedding, filters, top_n, query_text=resume.text
+            )
             vacancies = await self._repos.vacancies.get_many([c.id for c in candidates])
             ordered = [vacancies[c.id] for c in candidates if c.id in vacancies]
             scores = {c.id: c.score for c in candidates}
+            retrieval_seconds = time.perf_counter() - started
             ranked = await self._rank_cached(ordered, resume, scores)
-            results = tuple(result for result in ranked if (result.match_percent or 0) > 0)
+            results = (
+                ranked if self._ml.uses_frida else tuple(result for result in ranked if (result.match_percent or 0) > 0)
+            )
             now = self._clock.now()
             run = MatchRun(str(uuid.uuid4()), user.id, resume.id, now, filters, results, top_n)
             await self._repos.match_runs.save_current(run)
             duration = int((time.perf_counter() - started) * 1000)
+            if self._ml.uses_frida:
+                log.info(
+                    "Matching: candidates=%d results=%d retrieval_s=%.3f elapsed_ms=%d",
+                    len(candidates),
+                    len(results),
+                    retrieval_seconds,
+                    duration,
+                )
             await self._repos.metrics.record_matching(MatchingEvent(run.id, now, duration, len(results)))
             db = self._repos.match_runs._db
             await db.pool.execute("UPDATE matching_event SET pipeline_id=$2 WHERE run_id=$1", run.id, self._pipeline_id)
             # One deterministic pair per run avoids treating all correlated pairs as independent samples.
-            verdicts = [v for r in ranked for v in r.verdicts if v.requirement is None or v.requirement.should_score]
+            verdicts = [
+                v
+                for r in ranked
+                for v in r.verdicts
+                if v.status != RequirementStatus.NOT_ASSESSABLE
+                and (v.requirement is None or v.requirement.should_score)
+            ]
             if verdicts:
                 import hashlib
 
@@ -188,6 +201,7 @@ class MatchingService:
     async def _rank_cached(
         self, vacancies: Sequence[Vacancy], resume: Resume, scores: Mapping[str, float]
     ) -> tuple[MatchResult, ...]:
+        started = time.perf_counter()
         db = self._repos.match_runs._db
         cached = {
             r["source_id"]: r
@@ -200,25 +214,44 @@ class MatchingService:
                 [v.id for v in vacancies],
             )
         }
-        missing = [v for v in vacancies if v.id not in cached or bytes(cached[v.id]["content_hash"]) != v.content_hash]
+        missing = [
+            v
+            for v in vacancies
+            if v.id not in cached
+            or bytes(cached[v.id]["content_hash"]) != v.content_hash
+            or cached[v.id]["result"].get("schema") != self._cache_schema
+        ]
         prepared = {}
+        chunks = None
         if missing and resume.phrases:
             fragments = await db.pool.fetchval(
-                "SELECT fragments FROM resume_analysis WHERE resume_id=$1 AND pipeline_id=$2",
+                "SELECT fragments FROM resume_analysis WHERE resume_id=$1 AND pipeline_id=$2 "
+                "AND model_id=$3 AND dim=$4",
                 resume.id,
                 self._ml.resume_model_version,
+                self._repos.models._active.bi_id,
+                self._ml.bi_encoder.dim,
             )
-            prepared.update({f["text"]: f["embedding"] for f in (fragments or [])})
+            if fragments is not None:
+                if [f["ord"] for f in fragments] != [f.ord for f in resume.fragments]:
+                    raise RuntimeError("Чанки резюме не совпадают с сохранённым анализом")
+                chunks = [f["embedding"] for f in fragments]
             texts = {r.text for v in missing for r in v.requirements if r.should_score}
             vectors = await self._repos.vacancies.get_requirement_vectors(texts)
             if len(vectors) != len(texts):
                 raise RuntimeError("Не подготовлены векторы требований вакансий")
             prepared.update(vectors)
-        computed = (
-            await self._ml.run(self._matcher.match, [(v.id, v.requirements) for v in missing], resume.phrases, prepared)
-            if missing
-            else []
-        )
+        try:
+            computed = (
+                await self._ml.run(
+                    self._matcher.match, [(v.id, v.requirements) for v in missing], resume.phrases, prepared, chunks
+                )
+                if missing
+                else []
+            )
+        except (ValueError, RuntimeError) as exc:
+            log.exception("Оценка требований не завершилась")
+            raise errors.MatchingUnavailableError from exc
         if computed:
             await db.pool.executemany(
                 """INSERT INTO match_cache(resume_id,vacancy_id,pipeline_id,content_hash,result)
@@ -227,13 +260,26 @@ class MatchingService:
                 ON CONFLICT(resume_id,vacancy_id,pipeline_id)
                 DO UPDATE SET content_hash=excluded.content_hash,result=excluded.result""",
                 [
-                    (resume.id, vacancy.id, self._pipeline_id, vacancy.content_hash, serialize(result))
+                    (
+                        resume.id,
+                        vacancy.id,
+                        self._pipeline_id,
+                        vacancy.content_hash,
+                        serialize(result, self._cache_schema),
+                    )
                     for vacancy, result in zip(missing, computed, strict=True)
                 ],
             )
+        if self._ml.uses_frida:
+            log.info(
+                "Coverage cache: hits=%d computed=%d elapsed_s=%.3f",
+                len(vacancies) - len(missing),
+                len(missing),
+                time.perf_counter() - started,
+            )
         results = [restore(v, cached[v.id]["result"]) for v in vacancies if v not in missing] + computed
         dates = {v.id: v.published_at.toordinal() for v in vacancies}
-        results.sort(key=lambda r: (-(r.match_percent or 0), -dates[r.vacancy_id], r.vacancy_id))
+        results.sort(key=lambda result: result.sort_key(dates[result.vacancy_id]))
         return tuple(replace(r, retrieval_score=scores.get(r.vacancy_id, 0)) for r in results[:MAX_RESULTS])
 
     async def current(self, user: User, page: int) -> MatchPageData:
@@ -249,17 +295,14 @@ class MatchingService:
 
     async def _page(self, run: MatchRun, page: int) -> MatchPageData:
         # Older saved runs can still contain zero-coverage vacancies.
-        run = replace(run, results=tuple(result for result in run.results if (result.match_percent or 0) > 0))
+        if not self._ml.uses_frida:
+            run = replace(run, results=tuple(result for result in run.results if (result.match_percent or 0) > 0))
         total = len(run.results)
         total_pages = math.ceil(total / PAGE_SIZE)
         safe = min(max(page, 1), max(total_pages, 1))
         chunk = run.results[(safe - 1) * PAGE_SIZE : safe * PAGE_SIZE]
         vacancies = await self._repos.vacancies.get_many([r.vacancy_id for r in chunk])
-        items = [
-            (vacancies[r.vacancy_id], r.match_percent)
-            for r in chunk
-            if r.vacancy_id in vacancies and r.match_percent is not None
-        ]
+        items = [(vacancies[r.vacancy_id], r) for r in chunk if r.vacancy_id in vacancies]
         return MatchPageData(run, safe, total_pages, items)
 
     # ---------- вакансия ----------
@@ -288,7 +331,7 @@ class MatchingService:
                 favorite,
                 None,
                 tuple(
-                    RequirementVerdict(i, req.text, RequirementStatus.NOT_COVERED, None, req)
+                    RequirementVerdict(i, req.text, RequirementStatus.NOT_ASSESSABLE, None, req)
                     for i, req in enumerate(vacancy.requirements, 1)
                 ),
             )
@@ -299,9 +342,9 @@ class MatchingService:
                 pairs = tuple(zip(stored.verdicts, vacancy.requirements, strict=True))
                 if all(verdict.requirement == replace(req, occurrences=()) for verdict, req in pairs):
                     verdicts = tuple(replace(verdict, requirement=req) for verdict, req in pairs)
-                    return VacancyDetailData(vacancy, favorite, stored.match_percent, verdicts, True)
+                    return VacancyDetailData(vacancy, favorite, stored.match_percent, verdicts, True, resume.fragments)
         result = (await self._rank_cached([vacancy], resume, {}))[0]
-        return VacancyDetailData(vacancy, favorite, result.match_percent, result.verdicts, True)
+        return VacancyDetailData(vacancy, favorite, result.match_percent, result.verdicts, True, resume.fragments)
 
     # ---------- избранное ----------
 

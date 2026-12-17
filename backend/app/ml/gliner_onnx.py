@@ -115,6 +115,22 @@ class GlInerOnnx:
 
     def _window_predictions(self, words: list[str], offsets: Offsets) -> Iterator[Candidate]:
         batch = self._collate([{"tokenized_text": words, "ner": []}], entity_types=[self._labels])
+        if int(batch["words_mask"][0].max()) != len(words):
+            # The tokenizer can drop an entire control token. Compact only words
+            # with no subword IDs, keeping their surviving original coordinates.
+            processor = self._gm.data_processor
+            prepared, prompt_lengths = processor.prepare_inputs([words], self._labels)
+            encoded = processor.transformer_tokenizer(
+                prepared, is_split_into_words=True, truncation=False, verbose=False
+            )
+            represented = set(encoded.word_ids(0))
+            keep = [i for i in range(len(words)) if prompt_lengths[0] + i in represented]
+            if not keep:
+                return
+            if len(keep) < len(words):
+                words = [words[i] for i in keep]
+                offsets = [offsets[i] for i in keep]
+                batch = self._collate([{"tokenized_text": words, "ner": []}], entity_types=[self._labels])
         mappings = batch.pop("id_to_classes")
         mapping = mappings[0] if isinstance(mappings, list | tuple) else mappings
         limit = min(self._config["subword_limit"], int(self._gm.data_processor.transformer_tokenizer.model_max_length))

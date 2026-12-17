@@ -199,3 +199,11 @@ class CollectionAlreadyRunningError(AppError):
     status = 409
     code = "COLLECTION_ALREADY_RUNNING"
     message = "Сбор вакансий уже выполняется"
+
+
+class MatchingUnavailableError(AppError):
+    """The selected model or evidence pipeline cannot produce a verdict."""
+
+    status = 503
+    code = "MATCHING_UNAVAILABLE"
+    message = "Оценка соответствия временно недоступна. Повторите подбор позже."

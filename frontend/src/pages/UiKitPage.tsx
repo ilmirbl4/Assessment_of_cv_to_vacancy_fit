@@ -32,7 +32,7 @@ const regions = [
   { code: '78', name: 'Санкт-Петербург' },
   { code: '16', name: 'Республика Татарстан' },
 ];
-const statuses: StatusKind[] = ['covered', 'partially_covered', 'not_covered', 'inactive', 'running', 'success', 'partial', 'failed', 'ok', 'drift'];
+const statuses: StatusKind[] = ['covered', 'partially_covered', 'not_covered', 'not_assessable', 'inactive', 'running', 'success', 'partial', 'failed', 'ok', 'drift'];
 
 /** Витрина всех UI-компонентов во всех состояниях (только в режиме разработки, маршрут `/__ui`). */
 export function UiKitPage() {

@@ -105,6 +105,7 @@ def build_container(
         lambda: ApiClient(settings.trudvsem_base_url, max_attempts=settings.collector_max_attempts)
     )
 
+    resumes = ResumeService(repos, ml, tasks, clock, settings)
     container = Container(
         settings=settings,
         clock=clock,
@@ -116,8 +117,8 @@ def build_container(
         limiter=limiter,
         sender=sender,
         auth=AuthService(repos, passwords, limiter, sender, tasks, clock, settings),
-        resumes=ResumeService(repos, ml, tasks, clock, settings),
-        matching=MatchingService(repos, ml, clock, settings),
+        resumes=resumes,
+        matching=MatchingService(repos, ml, clock, settings, resumes),
         ingestor=ingestor,
         analysis=analysis,
         collection=CollectionService(repos.collection_runs, repos.vacancies, ingestor, factory, clock, settings, tasks),

@@ -393,7 +393,12 @@ def test_old_migration_resumable_backfill_and_activation(database):
                     'synthetic-scorer-v1','fixture','active')"""
             )
             await con.execute("UPDATE pipeline_state SET pipeline_id='prior',initial_complete=true")
-            assert await migrate(con) == ["0004_gliner_n13", "0005_requirement_review"]
+            assert await migrate(con) == [
+                "0004_gliner_n13",
+                "0005_requirement_review",
+                "0006_candidate_retrieval",
+                "0007_frida_coverage",
+            ]
             assert await migrate(con) == []
         finally:
             await con.close()
@@ -704,9 +709,10 @@ def test_review_api_excludes_alternatives_and_preserves_partial_coverage(make_st
         upload_ready(stand.client)
         run = stand.client.post(API + "/matching/runs", json={"filters": {}}).json()
         assert {item["id"]: item["coverage_partial"] for item in run["items"]} == {"v001": True}
-        for ident, expected in (("v001", 100), ("v002", None)):
+        for ident, expected in (("v001", 33), ("v002", None)):
             detail = stand.client.get(f"{API}/vacancies/{ident}").json()
             assert detail["match_percent"] == expected
+            assert detail["unassessed_count"] == 2
             assert detail["coverage_partial"] and detail["has_ready_resume"]
             review_rows = detail["requirements"][:2]
             assert [req["modality"] for req in review_rows] == ["REQUIRED", "REQUIRED"]

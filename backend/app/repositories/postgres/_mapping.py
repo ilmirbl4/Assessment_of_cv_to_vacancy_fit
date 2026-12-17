@@ -14,6 +14,7 @@ _STATUS_TO_DB = {
     RequirementStatus.COVERED: "covered",
     RequirementStatus.PARTIALLY_COVERED: "partial",
     RequirementStatus.NOT_COVERED: "not_covered",
+    RequirementStatus.NOT_ASSESSABLE: "not_assessable",
 }
 _STATUS_FROM_DB = {v: k for k, v in _STATUS_TO_DB.items()}
 

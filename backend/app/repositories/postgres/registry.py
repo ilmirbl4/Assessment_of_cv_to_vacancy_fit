@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.db.database import Database
+from app.ml.user2 import MODEL_ID
 from app.repositories.postgres._mapping import sanitize
 
 
@@ -18,6 +19,7 @@ class ActiveModels:
     bi_dim: int = 0
     ce_id: int = 0
     ner_runtime_version: str | None = None
+    hybrid: bool = False
 
 
 class PgModelRegistry:
@@ -54,21 +56,27 @@ class PgModelRegistry:
                     self._active.ce_id = model_id
                 else:
                     self._active.bi_id, self._active.bi_dim = model_id, spec.embedding_dim
+                    self._active.hybrid = spec.name == MODEL_ID
         return old
 
     async def index(self) -> None:
         """Creates the HNSW index for the active encoder, repairing an invalid one."""
-        model_id, dim = self._active.bi_id, self._active.bi_dim
-        name = f"ix_vemb_hnsw_m{model_id}"
         async with self._db.pool.acquire() as conn:
-            valid = await conn.fetchval(
-                "SELECT indisvalid AND indisready FROM pg_index WHERE indexrelid=to_regclass($1)", name
-            )
-            if valid is False:
-                await conn.execute(f"DROP INDEX {name}")
-            await conn.execute(f"""CREATE INDEX IF NOT EXISTS {name} ON vacancy_embedding
-                USING hnsw ((embedding::halfvec({dim})) halfvec_ip_ops)
-                WITH(m=16,ef_construction=64) WHERE model_id={model_id}""")
+            await self.ensure_index(conn)
+
+    async def ensure_index(self, conn: Any) -> None:
+        """Build or repair the model-specific index inside the caller's transaction."""
+        model_id, dim = self._active.bi_id, self._active.bi_dim
+        opclass = "halfvec_cosine_ops" if self._active.hybrid else "halfvec_ip_ops"
+        name = f"ix_vemb_hnsw_m{model_id}"
+        valid = await conn.fetchval(
+            "SELECT indisvalid AND indisready FROM pg_index WHERE indexrelid=to_regclass($1)", name
+        )
+        if valid is False:
+            await conn.execute(f"DROP INDEX {name}")
+        await conn.execute(f"""CREATE INDEX IF NOT EXISTS {name} ON vacancy_embedding
+            USING hnsw ((embedding::halfvec({dim})) {opclass})
+            WITH(m=16,ef_construction=64) WHERE model_id={model_id}""")
 
     async def commit(self, conn: Any) -> None:
         """Switches model status inside the caller's transaction."""

@@ -62,7 +62,7 @@ def clean_file_name(name: str) -> str:
 
 def normalize_text(text: str) -> str:
     """Схлопывает пробелы внутри строк и пустые строки, сохраняя переводы строк."""
-    lines = [" ".join(line.split()) for line in text.replace("\r", "\n").split("\n")]
+    lines = [" ".join(line.split()) for line in text.replace("\x00", "").replace("\r", "\n").split("\n")]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
@@ -86,7 +86,7 @@ def _extract_pdf_page(page: PageObject) -> str:
 
 
 def extract_pdf(data: bytes) -> str:
-    """Текст первых 50 страниц PDF.
+    """Извлекает текст PDF длиной до 50 страниц.
 
     Raises:
         FileUnreadable: файл повреждён или защищён паролем.
@@ -95,7 +95,11 @@ def extract_pdf(data: bytes) -> str:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
             raise errors.FileUnreadableError
-        parts = [_extract_pdf_page(page) for page in reader.pages[:MAX_PDF_PAGES]]
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise errors.FileUnreadableError(
+                f"В PDF больше {MAX_PDF_PAGES} страниц. Загрузите более короткий документ."
+            )
+        parts = [_extract_pdf_page(page) for page in reader.pages]
     except errors.AppError:
         raise
     except Exception as exc:

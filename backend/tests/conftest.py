@@ -95,6 +95,10 @@ def postgres(tmp_path_factory):
     for name in ("initdb", "pg_ctl", "createdb", "dropdb"):
         if not (pg_bin / name).is_file():
             pytest.skip(f"Не найден {pg_bin / name}; задайте CVFIT_PG_BIN")
+    if port := os.environ.get("CVFIT_TEST_PG_PORT"):
+        # A disposable loopback PG with pgvector and the cvfit test role.
+        yield pg_bin, int(port)
+        return
     work = tmp_path_factory.mktemp("postgres")
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -132,7 +136,7 @@ def database(postgres):
         subprocess.run([pg_bin / "dropdb", *args, name], check=True)
 
 
-async def prepare_test_reference(self, _job):
+async def prepare_test_reference(self, _job, *, publish_progress=True):
     """Install 40 known reference features. Subsequent drift calculations remain real."""
     import numpy as np
 
@@ -236,13 +240,13 @@ def make_stand(database, tmp_path, monkeypatch):
             monitoring_resume_reference="",
             monitoring_favorite_reference="",
             monitoring_min_samples=10,
-            ml_embedding_dim=1024 if real_ml else 3,
+            ml_embedding_dim=768 if real_ml else 3,
             ml_ner_path=str(ROOT / "models/gliner-n13"),
             ml_ner_python=os.environ.get("CVFIT_NER_PYTHON", str(ROOT / "backend/.venv-ner/bin/python")),
             ml_ner_max_tokens=None,
             ml_ner_overlap=None,
             ml_ner_batch_size=1,
-            ml_bi_encoder_path=str(ROOT / "models/USER-bge-m3"),
+            ml_bi_encoder_path=str(ROOT / "models/user2-base"),
             ml_cross_encoder_path=str(ROOT / "models/mmarco-mMiniLMv2-L12-H384-v1"),
             ml_manifest_path=str(ROOT / "models/manifest.json"),
         ).model_copy(update=overrides or {})
@@ -262,7 +266,7 @@ def make_stand(database, tmp_path, monkeypatch):
         clock = ManualClock(NOW)
         if real_ml:
 
-            async def no_reference(self, _job):
+            async def no_reference(self, _job, *, publish_progress=True):
                 self.manifest = {"snapshot_utc": "2026-11-30T00:00:00Z"}
 
             monkeypatch.setattr(Monitoring, "prepare_reference", no_reference)

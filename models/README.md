@@ -9,9 +9,11 @@
 
 | Каталог | Назначение | Происхождение |
 |---|---|---|
-| `USER-bge-m3/` | би-энкодер вакансий и резюме, 1024 измерения, CLS + L2 | `deepvk/USER-bge-m3`, ревизия `0cc6cfe48e260fb0474c753087a69369e88709ae` |
+| `user2-base/` | Candidate Retrieval и Chunk Retrieval, 768 измерений, masked mean + L2 | `deepvk/USER2-base`, ревизия `94bbff0cc696f26dc93b275fc874657727df0c29` |
+| `USER-bge-m3/` | архивный би-энкодер для отката, 1024 измерения, CLS + L2 | `deepvk/USER-bge-m3`, ревизия `0cc6cfe48e260fb0474c753087a69369e88709ae` |
 | `gliner-n13/` | NER исходных требований и навыков, FP32 ONNX | GLiNER N13, дообученный `urchade/gliner_multi-v2.1`, seed 3407 |
-| `mmarco-mMiniLMv2-L12-H384-v1/` | кросс-энкодер пар «требование — фрагмент», ONNX INT8 на CPU | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, ревизия `1427fd652930e4ba29e8149678df786c240d8825` |
+| `rubert-mini-frida-stage2-onnx/` | FRIDA4-07 Stage 2, четыре класса, ONNX FP32 CPU | `sergeyzh/rubert-mini-frida`, базовая ревизия `bca23f9a824edac256234f60193345cf299356e1`, эпоха 9 |
+| `mmarco-mMiniLMv2-L12-H384-v1/` | архивный кросс-энкодер пар «требование — фрагмент», ONNX INT8 на CPU | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, ревизия `1427fd652930e4ba29e8149678df786c240d8825` |
 
 Скачиваемые файлы, их SHA-256 и ревизии зафиксированы в `manifest.json`. При старте приложение
 сверяет контрольные суммы; `HF_HUB_OFFLINE=1` и `TRANSFORMERS_OFFLINE=1` запрещают незаметную
@@ -19,19 +21,22 @@
 `ML_BATCH_SIZE`, `ML_TORCH_THREADS` и пути каталогов — нет. Полный список семантических
 параметров указан в `backend/app/ml/artifacts.py`.
 
-Для кросс-энкодера backend загружает `onnx/model_quint8_avx2.onnx`. Это 8-битный экспорт
-для CPU с AVX2 с исходным токенизатором и одним sigmoid поверх логита. Скрипт
-`python3 backend/scripts/download_models.py` из корня скачивает граф по закреплённой ревизии
-и проверяет SHA-256. Исходные веса в `model.safetensors` доступны для сравнения оценок.
-Перед оценкой кросс-энкодером подбор отбирает до `MATCH_RERANK_TOP_N` вакансий по близости векторов.
-Лимит задан в `ml/.env` и по умолчанию равен 30.
+FRIDA4-07 поставляется готовым частным артефактом `rubert-mini-frida-stage2-onnx.zip`.
+Проверьте `SHA256SUMS` внутри распакованного архива и `models/manifest.json`.
+Backend использует ONNX Runtime с четырьмя потоками CPU, локальный `tokenizer.json`,
+порядок пары «чанк, требование», длину до 256 токенов, softmax и argmax по четырём классам.
+Старый ONNX INT8 mMARCO доступен для отката через `ML_CROSS_ENCODER_PATH`. Его ревизия
+и файлы также проверяются манифестом. Weighted RRF по R03 отбирает до 100 вакансий,
+а Chunk Retrieval передаёт на оценку до трёх чанков резюме на требование.
 
 ## Экспорт N13
 
 Инструкция по [упаковке и проверке N13](../docs/ner-n13-operations.md) описывает подготовку
 `gliner-n13/n13_manifest.json` с SHA-256 всех файлов. Экспорт и манифест доставляются
 вместе. В `manifest.json` сохранены записи би-энкодера, кросс-энкодера и исторической Frida.
-Для проверки архивных файлов перед откатом добавьте `--legacy-frida` к `--verify`.
+Для проверки архивных файлов перед откатом добавьте `--legacy-frida --legacy-encoder` к `--verify`.
+Для установки из проверенного `integration_kit` скопируйте `models/user2-base/` и `models/gliner-n13/` в одноимённые
+каталоги приложения. Подробности и результаты контрольных проверок приведены в отчёте интеграции.
 
 ## Доставка на чистый сервер
 

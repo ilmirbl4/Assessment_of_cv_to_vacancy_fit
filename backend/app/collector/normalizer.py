@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import logging
 import re
@@ -13,6 +14,7 @@ from zoneinfo import ZoneInfo
 from app.domain.models import Employer, NormalizedVacancy, SourceField
 from app.domain.ner_input import NerInput
 from app.ml.normalization import prepare_text
+from app.ml.r03 import r03_from_vacancy
 from app.ml.vacancy_text import analysis_input_hash, embedding_input_hash
 from app.reference import (
     EMPLOYMENT_SOURCE,
@@ -228,6 +230,8 @@ def normalize(
     raw: Mapping[str, Any],
     seen_values: set[str] | None = None,
     timezone: str = "Europe/Moscow",
+    *,
+    use_r03: bool = False,
 ) -> NormalizedVacancy:
     """Приводит сырую вакансию к доменному виду.
 
@@ -235,6 +239,7 @@ def normalize(
         raw: запись источника.
         seen_values: множество уже залогированных неизвестных значений и ключей (на процесс).
         timezone: пояс для поля «Дата изменения».
+        use_r03: вычислить поисковое представление USER2.
 
     Raises:
         InvalidVacancyError: нет обязательных полей или они некорректны.
@@ -291,6 +296,14 @@ def normalize(
         if key not in _KNOWN_KEYS:
             _log_once(sink, f"key:{key}", f"Новый ключ источника: {key}")
 
+    retrieval_text = r03_from_vacancy(raw) if use_r03 else None
+    content_key = analysis_input_hash(title, requirements_text, duties_text, ner_input.digest)
+    if retrieval_text is None:
+        embedding_key = embedding_input_hash(title, requirements_text, duties_text)
+    else:
+        embedding_key = hashlib.sha256(retrieval_text.encode()).digest()
+        content_key = hashlib.sha256(content_key + embedding_key).digest()
+
     return NormalizedVacancy(
         id=str(raw["id"]),
         title=title,
@@ -315,8 +328,9 @@ def normalize(
         education=education,
         experience_years=years,
         employer=_employer(company, sink),
-        content_hash=analysis_input_hash(title, requirements_text, duties_text, ner_input.digest),
-        embedding_input_hash=embedding_input_hash(title, requirements_text, duties_text),
+        content_hash=content_key,
+        embedding_input_hash=embedding_key,
+        retrieval_text=retrieval_text,
         ner_input=ner_input,
     )
 

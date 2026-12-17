@@ -108,8 +108,9 @@ class VacancyCard(BaseModel):
     employer_name: str
     region_name: str
     published_at: str
-    match_percent: int
+    match_percent: int | None
     coverage_partial: bool = False
+    unassessed_count: int = 0
 
 
 class FavoriteVacancy(BaseModel):
@@ -157,14 +158,25 @@ class NerSources(BaseModel):
     skills_raw: list[str]
 
 
+class ResumeQuoteSpan(BaseModel):
+    """Selected resume chunk and its half-open Unicode code point offsets."""
+
+    ord: int
+    span_start: int
+    span_end: int
+
+
 class Requirement(BaseModel):
     """Требование вакансии и вердикт по нему."""
 
     number: int
     text: str
-    status: Literal["covered", "partially_covered", "not_covered"]
+    status: Literal["covered", "partially_covered", "not_covered", "not_assessable"]
     resume_quote: str | None
+    resume_quote_span: ResumeQuoteSpan | None = None
+    confidence: float | None = None
     evaluated: bool = True
+    evaluation_error: bool = False
     modality: dm.Modality | None = None
     occurrences: list[RequirementOccurrence] = Field(default_factory=list)
 
@@ -194,7 +206,10 @@ class VacancyDetail(BaseModel):
     requirements: list[Requirement]
     ner_sources: NerSources | None = None
     coverage_partial: bool = False
+    unassessed_count: int = 0
     has_ready_resume: bool = False
+    score_known: float | None = None
+    score_lower: float | None = None
 
 
 class FavoriteItem(BaseModel):
@@ -287,10 +302,13 @@ RESUME_STATUS: dict[dm.ResumeStatus, Literal["processing", "ready", "failed"]] =
     dm.ResumeStatus.READY: "ready",
     dm.ResumeStatus.FAILED: "failed",
 }
-REQUIREMENT_STATUS: dict[dm.RequirementStatus, Literal["covered", "partially_covered", "not_covered"]] = {
+REQUIREMENT_STATUS: dict[
+    dm.RequirementStatus, Literal["covered", "partially_covered", "not_covered", "not_assessable"]
+] = {
     dm.RequirementStatus.COVERED: "covered",
     dm.RequirementStatus.PARTIALLY_COVERED: "partially_covered",
     dm.RequirementStatus.NOT_COVERED: "not_covered",
+    dm.RequirementStatus.NOT_ASSESSABLE: "not_assessable",
 }
 
 
@@ -318,7 +336,7 @@ def filters_out(filters: dm.MatchFilters) -> MatchFilters:
     )
 
 
-def card_out(vacancy: dm.Vacancy, percent: int) -> VacancyCard:
+def card_out(vacancy: dm.Vacancy, percent: int | None, unassessed_count: int = 0) -> VacancyCard:
     """Карточка вакансии подбора."""
     return VacancyCard(
         id=vacancy.id,
@@ -329,6 +347,7 @@ def card_out(vacancy: dm.Vacancy, percent: int) -> VacancyCard:
         region_name=vacancy.region_name,
         published_at=date_str(vacancy.published_at),
         match_percent=percent,
+        unassessed_count=unassessed_count,
         coverage_partial=any(req.needs_review for req in vacancy.requirements),
     )
 

@@ -66,6 +66,7 @@ def base_vacancy(norm: NormalizedVacancy, ml: MlComponents, now: datetime) -> Va
         content_hash=norm.content_hash,
         embedding_input_hash=norm.embedding_input_hash,
         ner_input=norm.ner_input if hasattr(ml.extractor, "predict_raw") else None,
+        retrieval_text=norm.retrieval_text,
     )
 
 
@@ -93,7 +94,7 @@ class VacancyIngestor:
         unique: dict[str, NormalizedVacancy] = {}
         for raw in batch:
             try:
-                norm = normalize(raw, self._seen_values, self._timezone)
+                norm = normalize(raw, self._seen_values, self._timezone, use_r03=self._ml.hybrid_retrieval)
             except InvalidVacancyError as exc:
                 result.errors += 1
                 log.warning("Запись %s пропущена: %s", raw.get("id"), exc)

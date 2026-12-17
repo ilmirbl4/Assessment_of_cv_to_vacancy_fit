@@ -10,6 +10,8 @@ from app.api.deps import ContainerDep, Seeker
 from app.api.routers.common import errors
 from app.config import MAX_PAGE, PAGE_SIZE
 from app.domain.models import MatchFilters as DomainFilters
+from app.domain.models import RequirementStatus
+from app.ml.matcher import coverage_summary
 from app.reference import EMPLOYMENT, EXPERIENCE, SCHEDULES
 from app.schemas.models import (
     REQUIREMENT_STATUS,
@@ -23,6 +25,7 @@ from app.schemas.models import (
     Option,
     Requirement,
     RequirementOccurrence,
+    ResumeQuoteSpan,
     SourceField,
     VacancyDetail,
     card_out,
@@ -45,7 +48,10 @@ def _page_out(data: MatchPageData, timezone: str) -> MatchPage:
         page=data.page,
         page_size=PAGE_SIZE,
         total_pages=data.total_pages,
-        items=[card_out(vacancy, percent) for vacancy, percent in data.items],
+        items=[
+            card_out(vacancy, result.match_percent, coverage_summary(result.verdicts).unassessed)
+            for vacancy, result in data.items
+        ],
     )
 
 
@@ -116,6 +122,9 @@ async def vacancy_detail(vacancy_id: str, user: Seeker, container: ContainerDep)
     """Страница вакансии."""
     data = await container.matching.detail(user, vacancy_id)
     v = data.vacancy
+    fragments = {f.ord: f for f in data.resume_fragments}
+    coverage = coverage_summary(data.verdicts)
+    positive = (RequirementStatus.COVERED, RequirementStatus.PARTIALLY_COVERED)
     return VacancyDetail(
         id=v.id,
         title=v.title,
@@ -124,6 +133,9 @@ async def vacancy_detail(vacancy_id: str, user: Seeker, container: ContainerDep)
         employer_name=v.employer_name,
         published_at=date_str(v.published_at),
         match_percent=data.match_percent,
+        unassessed_count=coverage.unassessed if data.has_ready_resume else 0,
+        score_known=None if coverage.known is None else 100 * coverage.known,
+        score_lower=None if coverage.lower is None else 100 * coverage.lower,
         has_ready_resume=data.has_ready_resume,
         coverage_partial=any(req.needs_review for req in v.requirements),
         region_name=v.region_name,
@@ -136,8 +148,24 @@ async def vacancy_detail(vacancy_id: str, user: Seeker, container: ContainerDep)
                 number=r.number,
                 text=r.text,
                 status=REQUIREMENT_STATUS[r.status],
-                resume_quote=r.resume_quote,
-                evaluated=data.match_percent is not None and (r.requirement is None or r.requirement.should_score),
+                resume_quote=r.resume_quote if r.status in positive and not r.evaluation_error else None,
+                resume_quote_span=(
+                    ResumeQuoteSpan(ord=f.ord, span_start=f.span_start, span_end=f.span_end)
+                    if r.status in positive
+                    and not r.evaluation_error
+                    and r.fragment_ord is not None
+                    and (f := fragments.get(r.fragment_ord))
+                    and f.text == r.resume_quote
+                    else None
+                ),
+                confidence=r.confidence,
+                evaluation_error=r.evaluation_error,
+                evaluated=(
+                    data.has_ready_resume
+                    and not r.evaluation_error
+                    and (data.match_percent is not None or r.status.value == "not_assessable")
+                    and (r.requirement is None or r.requirement.should_score)
+                ),
                 modality=r.requirement.modality if r.requirement else None,
                 occurrences=[
                     RequirementOccurrence(

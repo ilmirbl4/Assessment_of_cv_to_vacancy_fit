@@ -184,7 +184,7 @@ test -n "$CVFIT_TEST_PG_PORT" && test -n "$CVFIT_TEST_DB" && test -n "$CVFIT_TES
   export POSTGRES_USER="${CVFIT_TEST_PG_USER:?}" POSTGRES_PASSWORD="${CVFIT_TEST_PG_PASSWORD:-}"
   export COLLECTOR_ENABLED=false ML_NER_THREADS=2
   export ML_NER_PYTHON="$PWD/.venv-ner/bin/python" ML_NER_PATH="$PWD/../models/gliner-n13"
-  export ML_BI_ENCODER_PATH="$PWD/../models/USER-bge-m3"
+  export ML_BI_ENCODER_PATH="$PWD/../models/user2-base"
   export ML_CROSS_ENCODER_PATH="$PWD/../models/mmarco-mMiniLMv2-L12-H384-v1"
   export ML_MANIFEST_PATH="$PWD/../models/manifest.json"
   export MONITORING_REFERENCE_PATH="${CVFIT_TEST_REFERENCE_PATH:?}"
@@ -193,6 +193,7 @@ test -n "$CVFIT_TEST_PG_PORT" && test -n "$CVFIT_TEST_DB" && test -n "$CVFIT_TES
   .venv/bin/python -m app.bootstrap.pipeline_n13 backfill --limit 113
   # Активация рассчитана на уже заполненный пилот, целиком умещающийся в лимит 113.
   .venv/bin/python -m app.bootstrap.pipeline_n13 activate --parity-report "${CVFIT_TEST_PARITY_REPORT:?}"
+  # Применимо к NER-only смене при том же энкодере и scorer.
   .venv/bin/python -m app.bootstrap.pipeline_n13 rollback --pipeline-id "${CVFIT_TEST_PREVIOUS_PIPELINE_ID:?}"
 )
 ```

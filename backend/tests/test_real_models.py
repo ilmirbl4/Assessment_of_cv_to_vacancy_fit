@@ -14,7 +14,7 @@ pytestmark = pytest.mark.real_ml
 def test_ML_07_offline_production_smoke(make_stand, tmp_path, record_property, caplog, monkeypatch):
     if os.environ.get("CVFIT_REAL_ML") != "1":
         pytest.skip("Укажите CVFIT_REAL_ML=1 и установите локальные артефакты из models/README.md")
-    if not (ROOT / "models/USER-bge-m3/model.safetensors").exists():
+    if not (ROOT / "models/user2-base/model.safetensors").exists():
         pytest.skip("Отсутствуют локальные веса моделей")
     if not (ROOT / "models/gliner-n13/n13_manifest.json").exists():
         pytest.skip("Отсутствует проверенный ONNX-экспорт N13")
@@ -39,7 +39,7 @@ def test_ML_07_offline_production_smoke(make_stand, tmp_path, record_property, c
         create_seeker(stand)
         login(stand.client)
         upload_ready(stand.client, content=docx(resume_text), timeout=35)
-        assert stand.sql("SELECT dim FROM resume_analysis") == 1024
+        assert stand.sql("SELECT dim FROM resume_analysis") == 768
         requirements = stand.sql(
             """SELECT v.source_id, r.source_field, r.requirement_type, r.text
                FROM vacancy_requirement r JOIN vacancy v ON v.id=r.vacancy_id""",
@@ -212,3 +212,41 @@ def _run_n13_pilot(stand, validation_path, record_property, caplog, monkeypatch)
     }
     print("N13 pilot", json.dumps(report, ensure_ascii=False))
     record_property("n13_pilot", json.dumps(report, ensure_ascii=False))
+
+
+def test_n13_worker_archived_spans():
+    """Compare the deployed worker's raw coordinates, labels and scores with the export fixtures."""
+    import json
+    from dataclasses import asdict
+    from pathlib import Path
+
+    from app.domain.ner_input import NerInput
+    from app.ml.n13 import N13RequirementExtractor
+
+    kit = os.environ.get("CVFIT_RETRIEVAL_KIT")
+    interpreter = os.environ.get("CVFIT_NER_PYTHON")
+    if not kit or not interpreter:
+        pytest.skip("Укажите CVFIT_RETRIEVAL_KIT и CVFIT_NER_PYTHON")
+    reference = json.loads((Path(kit) / "fixtures/ner.json").read_text())
+    start = perf_counter()
+    model = N13RequirementExtractor(str(ROOT / "models/gliner-n13"), interpreter, 4)
+    seen_labels = set()
+    try:
+        for case in reference["cases"]:
+            inp = NerInput.from_fields(case["requirements_raw"], case["skills_raw"])
+            spans = model.predict_raw(inp)
+            assert model.windows == case["expected_windows"]
+            assert len(spans) == len(case["onnx"])
+            for span, expected in zip(spans, case["onnx"], strict=True):
+                span.validate(inp)
+                seen_labels.add(span.label)
+                actual = asdict(span)
+                assert actual.pop("score") == pytest.approx(expected["score"], rel=0, abs=reference["score_tolerance"])
+                assert actual == {k: v for k, v in expected.items() if k != "score"}
+            if spans:
+                assert spans == model.predict_raw(inp)
+            print(f"N13 worker {case['vacancy_id']}: {len(spans)} spans, {model.windows} windows")
+    finally:
+        model.close()
+    assert len(seen_labels) == 6
+    print(f"N13 worker cold start and replay: {perf_counter() - start:.3f}s")

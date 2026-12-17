@@ -26,10 +26,12 @@ from app.domain.models import (
 )
 from app.domain.ner_input import NerInput
 from app.ml.artifacts import fingerprint
+from app.ml.retrieval import CANDIDATE_DEPTH, CANDIDATE_LIMIT, fuse
 from app.ml.vacancy_text import content_hash as legacy_content_hash
 from app.reference import Option, normalize_label
 from app.repositories.errors import ConcurrentVacancyUpdateError
 from app.repositories.postgres._mapping import NO_REGION, sanitize, sql_template, vector_from_text, vector_to_text
+from app.repositories.postgres.candidate_index import document_features, publish_documents, search_bm25
 from app.repositories.postgres.registry import ActiveModels
 from app.repositories.postgres.requirement_rows import (
     INSERT_COLUMNS,
@@ -219,11 +221,9 @@ class PgVacancyRepository:
             ner_input=NerInput.from_fields(*row["ner_input"]) if row["ner_input"] is not None else None,
         )
 
-    def search_sql(self, query: Embedding, filters: MatchFilters, limit: int) -> tuple[str, list[Any]]:
-        """Собирает запрос отбора и его параметры; в запросе только заданные фильтры."""
-        dim, model_id = self._active.bi_dim, self._active.bi_id
-        args: list[Any] = [vector_to_text(query)]
-        conditions = ["e.model_id = {model_id}", "v.is_active"]
+    @staticmethod
+    def _filters(filters: MatchFilters, args: list[Any]) -> list[str]:
+        conditions = ["v.is_active"]
 
         def param(value: Any) -> str:
             args.append(value)
@@ -241,27 +241,67 @@ class PgVacancyRepository:
             conditions.append("(v.salary_min IS NOT NULL OR v.salary_max IS NOT NULL)")
         if filters.min_salary is not None:
             conditions.append(f"coalesce(v.salary_max, v.salary_min) >= {param(filters.min_salary)}")
-        distance = "e.embedding::halfvec({dim}) <#> $1::text::halfvec({dim})"
+        return conditions
+
+    def search_sql(self, query: Embedding, filters: MatchFilters, limit: int) -> tuple[str, list[Any]]:
+        """Build the filtered dense query against the index of the selected model."""
+        dim, model_id = self._active.bi_dim, self._active.bi_id
+        args: list[Any] = [vector_to_text(query)]
+        conditions = self._filters(filters, args)
+        conditions.append("e.model_id = {model_id}")
+        operator = "<=>" if self._active.hybrid else "<#>"
+        distance = f"e.embedding::halfvec({{dim}}) {operator} $1::text::halfvec({{dim}})"
+        score = "1 - " if self._active.hybrid else "-"
+        if self._active.hybrid:
+            conditions.append("e.embedding_input_hash=v.embedding_input_hash")
+        args.append(limit)
+        # Keep the distance-only inner order usable by HNSW, including boundary ties.
+        # Apply the tie-break in SQL so a common vector cannot return an unbounded row set.
+        cap = f"${len(args)}"
+        tie_order = 'source_id COLLATE "C"' if self._active.hybrid else 'published_at DESC, source_id COLLATE "C"'
         sql = sql_template(
-            "SELECT v.source_id, v.published_at, -(" + distance + ") AS score "
-            "FROM vacancy_embedding e JOIN vacancy v ON v.id = e.vacancy_id "
-            "WHERE " + " AND ".join(conditions) + " ORDER BY " + distance + " LIMIT " + param(limit),
+            """SELECT source_id,published_at,score FROM (
+                SELECT v.source_id,v.published_at,{score}({distance}) AS score
+                FROM vacancy_embedding e JOIN vacancy v ON v.id=e.vacancy_id
+                WHERE {filters} ORDER BY {distance} FETCH FIRST {cap} ROWS WITH TIES
+            ) nearest ORDER BY score DESC,{tie_order} LIMIT {cap}""",
+            score=score,
+            distance=distance,
+            filters=" AND ".join(conditions),
+            cap=cap,
+            tie_order=tie_order,
             model_id=model_id,
             dim=dim,
         )
         return sql, args
 
-    async def search_candidates(self, query: Embedding, filters: MatchFilters, limit: int) -> list[VacancyCandidate]:
-        """Отбор через HNSW-индекс активного би-энкодера."""
-        sql, args = self.search_sql(query, filters, limit)
-        async with self._db.pool.acquire() as conn, conn.transaction():
+    async def search_candidates(
+        self, query: Embedding, filters: MatchFilters, limit: int, *, query_text: str = ""
+    ) -> list[VacancyCandidate]:
+        """Get both filtered source rankings from the same database snapshot."""
+        hybrid = self._active.hybrid
+        if hybrid and len(query) != self._active.bi_dim:
+            raise ValueError("Размерность запроса не совпадает с активным энкодером")
+        depth = CANDIDATE_DEPTH if hybrid else limit
+        sql, args = self.search_sql(query, filters, depth)
+        async with self._db.pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
             await conn.execute(f"SET LOCAL hnsw.ef_search = {int(self._ef_search)}")
-            await conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+            await conn.execute("SET LOCAL hnsw.iterative_scan = strict_order")
             await conn.execute("SET LOCAL plan_cache_mode = force_custom_plan")
-            rows = await conn.fetch(sql, *args)
-        found = [VacancyCandidate(r["source_id"], r["published_at"], float(r["score"])) for r in rows]
-        found.sort(key=lambda c: (-c.score, -c.published_at.toordinal(), c.id))
-        return found
+            dense = await conn.fetch(sql, *args)
+            if hybrid:
+                # The first five parameters belong to the BM25 scorer.
+                sparse_args: list[Any] = [None] * 5
+                sparse_filters = self._filters(filters, sparse_args)
+                sparse = await search_bm25(conn, self._active.bi_id, query_text, sparse_filters, sparse_args[5:])
+        found = [VacancyCandidate(r["source_id"], r["published_at"], float(r["score"])) for r in dense]
+        if not hybrid:
+            found.sort(key=lambda c: (-c.score, -c.published_at.toordinal(), c.id))
+            return found[:limit]
+        found.sort(key=lambda c: (-c.score, c.id))
+        dates = {row["source_id"]: row["published_at"] for row in (*dense, *sparse)}
+        ranked = fuse([c.id for c in found[:depth]], [row["source_id"] for row in sparse], min(limit, CANDIDATE_LIMIT))
+        return [VacancyCandidate(key, dates[key], score) for key, score in ranked]
 
     async def get_ingest_states(self, ids: Collection[str], model_version: str) -> dict[str, IngestState]:
         """Состояние вакансий; ``analysis_fresh`` — активна, совпала ``model_version`` и есть вектор активной модели."""
@@ -270,7 +310,10 @@ class PgVacancyRepository:
         rows = await self._db.pool.fetch(
             """SELECT v.source_id, v.source_modified_at, v.content_hash, v.is_active,
             (v.is_active AND v.model_version=$2 AND e.embedding_input_hash=v.embedding_input_hash
-                AND a.content_hash=v.content_hash) AS fresh,
+                AND a.content_hash=v.content_hash AND (NOT $5 OR EXISTS (
+                    SELECT FROM candidate_document d WHERE d.vacancy_id=v.id AND d.model_id=$3
+                    AND d.input_hash=v.embedding_input_hash
+                ))) AS fresh,
             e.embedding_input_hash
             FROM vacancy v LEFT JOIN vacancy_embedding e ON e.vacancy_id=v.id AND e.model_id=$3
             LEFT JOIN vacancy_analysis a ON a.vacancy_id=v.id AND a.pipeline_id=$2 AND a.ner_id=$4 AND a.bi_id=$3
@@ -279,6 +322,7 @@ class PgVacancyRepository:
             model_version,
             self._active.bi_id,
             self._active.ner_id,
+            self._active.hybrid,
         )
         return {
             r["source_id"]: IngestState(
@@ -291,11 +335,15 @@ class PgVacancyRepository:
             for r in rows
         }
 
+    def _requirement_key(self, text: str) -> str:
+        # The model ID also binds the revision, query prompt and input limits.
+        return fingerprint(["query", text]) if self._active.hybrid else fingerprint(text)
+
     async def missing_requirement_vectors(self, texts: Collection[str]) -> list[str]:
         """Возвращает требования, для которых ещё нет вектора текущей модели."""
         if not texts:
             return []
-        by_hash = {fingerprint(text): text for text in texts}
+        by_hash = {self._requirement_key(text): text for text in texts}
         rows = await self._db.pool.fetch(
             "SELECT text_hash FROM requirement_embedding WHERE model_id=$1 AND text_hash=ANY($2::text[])",
             self._active.bi_id,
@@ -308,7 +356,7 @@ class PgVacancyRepository:
         """Читает готовые векторы NER-требований для текущей модели."""
         if not texts:
             return {}
-        by_hash = {fingerprint(text): text for text in texts}
+        by_hash = {self._requirement_key(text): text for text in texts}
         rows = await self._db.pool.fetch(
             "SELECT text_hash,embedding::text AS vector FROM requirement_embedding "
             "WHERE model_id=$1 AND text_hash=ANY($2::text[])",
@@ -323,7 +371,7 @@ class PgVacancyRepository:
             """INSERT INTO requirement_embedding(text_hash,model_id,dim,embedding)
             VALUES($1,$2,$3,$4::text::halfvec) ON CONFLICT DO NOTHING""",
             [
-                (fingerprint(text), self._active.bi_id, self._active.bi_dim, vector_to_text(vector))
+                (self._requirement_key(text), self._active.bi_id, self._active.bi_dim, vector_to_text(vector))
                 for text, vector in sorted(vectors.items())
             ],
         )
@@ -443,6 +491,16 @@ class PgVacancyRepository:
                 "DELETE FROM match_cache WHERE vacancy_id=ANY($1::bigint[])", [ids[v.id] for v in changed]
             )
         await self._write_analysis(conn, changed, ids)
+        if self._active.hybrid:
+            documents = []
+            for v in changed:
+                if v.is_active:
+                    if v.retrieval_text is None:
+                        raise ValueError("Отсутствует R03 для активной вакансии")
+                    documents.append(
+                        (ids[v.id], v.id, v.retrieval_text, v.embedding_input_hash, document_features(v.retrieval_text))
+                    )
+            await publish_documents(conn, self._active.bi_id, documents)
         for v in changed:
             monitoring = self.monitoring
             if monitoring and v.is_active:

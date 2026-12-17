@@ -206,7 +206,8 @@ def test_UI_01_matching_detail_favorite(web_stand, browser, tmp_path):
     by_text(browser, "a", "Личный кабинет").click()
     by_text(browser, "h1", "Личный кабинет")
     file = tmp_path / "synthetic.docx"
-    file.write_bytes(docx())
+    resume_text = RU_TEXT.replace("SQL-запросы", "SQL-запросы <b>текст</b> " + "Я" * 250)
+    file.write_bytes(docx(resume_text))
     ready_file(browser, file)
 
     by_text(browser, "a", "Подобрать вакансии").click()
@@ -238,7 +239,14 @@ def test_UI_01_matching_detail_favorite(web_stand, browser, tmp_path):
         "Не покрыто",
     ]
     assert len(table.find_elements("css selector", "q")) == 2
-    assert all(quote.text in RU_TEXT for quote in table.find_elements("css selector", "q"))
+    assert "Частично подтверждено" in table.text
+    for quote in table.find_elements("css selector", "q"):
+        assert quote.get_property("textContent") in resume_text
+        assert not quote.find_elements("css selector", "b")
+        assert browser.execute_script(
+            "const q=arguments[0];return q.scrollWidth<=q.clientWidth && q.scrollHeight<=q.clientHeight", quote
+        )
+    assert "<b>текст</b>" in table.text
     assert by_text(browser, "a", "Перейти в личный кабинет").get_attribute("href") == url + "/profile"
     assert css(browser, 'a[href^="https://trudvsem.ru/vacancy/card/"]').get_attribute("href").endswith("/v001")
     click(browser, "Добавить в избранное")
@@ -480,7 +488,8 @@ def test_UI_partial_coverage_requires_manual_review(web_stand, browser):
     browser.get(url + "/vacancies/v010")
     by_text(browser, "q", block)
     by_text(browser, "td", "Требует ручной проверки")
-    by_text(browser, "h2", "По проверяемым условиям")
-    by_text(browser, "p", "Нет условий для расчёта процента соответствия.")
+    by_text(browser, "h2", "Соответствие резюме")
+    by_text(browser, "p", "Недостаточно данных")
+    assert "Не оценено:" in css(browser, "body").text
     assert not browser.find_elements("xpath", "//a[normalize-space(.)='Загрузить резюме']")
     assert not browser.find_elements("css selector", '[role="progressbar"]')

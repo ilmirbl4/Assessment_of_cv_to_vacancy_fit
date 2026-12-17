@@ -4,6 +4,8 @@
 deploy/db.env
 deploy/backup.env
 .claude/
+/integration_kit/
+/rubert-mini-frida-stage2-onnx.zip
 models/*/
 !models/README.md
 !models/manifest.json

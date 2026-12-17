@@ -10,6 +10,7 @@ const rowTint: Record<Requirement['status'], string | false> = {
   covered: false,
   partially_covered: 'bg-warning-soft/40',
   not_covered: 'bg-danger-soft/40',
+  not_assessable: false,
 };
 
 /**
@@ -24,7 +25,7 @@ export function RequirementsTable({
   requirements: Requirement[];
   sources?: NerSources | null;
 }) {
-  const hasGaps = requirements.some((r) => r.evaluated !== false && r.status !== 'covered');
+  const hasGaps = requirements.some((r) => r.evaluated !== false && (r.status === 'not_covered' || r.status === 'partially_covered'));
   if (requirements.length === 0) {
     return (
       <Card title="Требования вакансии">
@@ -37,8 +38,11 @@ export function RequirementsTable({
   }
   return (
     <Card title="Требования вакансии">
-      <Table caption="Требования вакансии и их покрытие резюме">
-        <thead>
+      <Table
+        caption="Требования вакансии и их покрытие резюме"
+        className="table-fixed [overflow-wrap:anywhere] max-md:block max-md:[&_tbody]:block max-md:[&_tr]:block max-md:[&_td]:block"
+      >
+        <thead className="max-md:sr-only">
           <tr>
             <Th className="w-14">№</Th>
             <Th>Требование</Th>
@@ -49,12 +53,12 @@ export function RequirementsTable({
         <tbody>
           {requirements.map((r) => {
             const reviewBlocks = [...new Set(r.occurrences?.flatMap((occ) => occ.review ? [occ.review.text] : []))];
-            const unevaluatedLabel = r.modality === 'NOT_REQUIRED'
+            const unevaluatedLabel = r.evaluation_error ? 'Ошибка оценки' : r.modality === 'NOT_REQUIRED'
               ? 'Необязательное'
               : r.modality === 'UNSPECIFIED' ? 'Условие требует уточнения' : 'Не оценивалось';
             return (
               <tr key={r.number} className={cn(r.evaluated !== false && rowTint[r.status])}>
-                <Td className="tabular">{r.number}</Td>
+                <Td className="tabular"><span className="md:hidden">Требование № </span>{r.number}</Td>
                 <Td data-user-content>
                   {r.text}
                   {reviewBlocks.map((block) => (
@@ -82,15 +86,20 @@ export function RequirementsTable({
                   ) : null}
                 </Td>
                 <Td>
-                  {r.resume_quote ? (
-                    <q data-user-content className="line-clamp-3 text-text-muted" title={r.resume_quote}>
-                      {r.resume_quote}
-                    </q>
+                  {r.evaluated !== false && (r.status === 'covered' || r.status === 'partially_covered') && r.resume_quote ? (
+                    <>
+                      {r.status === 'partially_covered' ? (
+                        <span className="block font-medium">Частично подтверждено</span>
+                      ) : <span className="md:hidden">Цитата из резюме </span>}
+                      <q data-user-content className="block whitespace-pre-wrap text-text-muted [overflow-wrap:anywhere]">
+                        {r.resume_quote}
+                      </q>
+                    </>
                   ) : (
                     <span className="text-text-muted">
                       <span aria-hidden="true">—</span>
                       {r.evaluated !== false ? (
-                        <span className="sr-only">Подходящей фразы в резюме нет</span>
+                        <span className="sr-only">{r.status === 'not_assessable' ? 'Требование не удалось оценить' : 'Подходящей фразы в резюме нет'}</span>
                       ) : null}
                     </span>
                   )}

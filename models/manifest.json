@@ -43,6 +43,41 @@
         "tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
         "tokenizer_config.json": "e7fbfbfa6347b4e414c1cee50d142e2c2f9a895dad68b068ae83a8b564c3837e"
       }
+    },
+    "user2-base": {
+      "origin": "deepvk/USER2-base",
+      "revision": "94bbff0cc696f26dc93b275fc874657727df0c29",
+      "files": {
+        "1_Pooling/config.json": "1c8bc7bd750c5c20d8707f1c5c578f5d69bb3d1d5ebcf4b2fde5128de154ec1c",
+        "config.json": "05b36b716a11dcc12ea424d970e9e57427610ae42e9771e7027e0e424783123c",
+        "config_sentence_transformers.json": "3a032a6eacfd7c2ed17dbad876d0b940ed7d2ac0091da43c2a89a880e692ddb9",
+        "model.safetensors": "54174e02d3948c546218159cc4940472e9dc0eee8f707aa9915ab632ed12acad",
+        "modules.json": "8f4b264b80206c830bebbdcae377e137925650a433b689343a63bdc9b3145460",
+        "sentence_bert_config.json": "eb9b44b13c0f52a3b3685c3b1cbdea1ba8b04bea123b98f61610048940776eb1",
+        "special_tokens_map.json": "2ea3c1eb27baf06d75115d453c067c1832d7101a97243b298a4af8d59c916d62",
+        "tokenizer.json": "8bdc337bdee65a5fdb697df1ac7453b2ae5c34c105125eac5f68c87827395c4e",
+        "tokenizer_config.json": "5003fa74adfca6413ec73fedca9ec2f7b5a6574f453e9daad79e0f621ce362c8"
+      }
+    },
+    "rubert-mini-frida-stage2-onnx": {
+      "origin": "FRIDA4-07 Stage 2 local ONNX export",
+      "revision": null,
+      "base_revision": "bca23f9a824edac256234f60193345cf299356e1",
+      "files": {
+        "NOTICE.txt": "5f36b1ea73f9bd68a0026dcc0ebe9c874692e05f923a26d1c3f0ebee5e523bcc",
+        "README.md": "08a58378407b73d97889a43b48222669a9ac3c3b9fa6070fe32b824514e1a07c",
+        "SHA256SUMS": "46bbf5e3f8024f08723464b74c258e01c5b67f3241128ed06c9b6ab5f997bfcd",
+        "config.json": "d17a3473f7da851d2e63a044b8d420de588cb9be915ad8553dc4c5e2b73628c2",
+        "inference.py": "10dafcf501137359610442ed9d281d30bea020d174cb48aec84ba04d60ff5297",
+        "inference_spec.json": "3097bf530b74e03a76fc84f27141a121cc69d737bec15fb6b900ee7b31e126a3",
+        "model.onnx": "8e5779f7dff249e32eb77d3eadb2a0c55aa5df7b44149e9e8ea65c2e6e42ea8e",
+        "requirements.txt": "15c04889d0fe248164383c17e7812fdd4e85c6ee1909057b6e1114ac4e84f76e",
+        "special_tokens_map.json": "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a",
+        "tokenizer.json": "bd32746ccdda6227fcdbbdab1090c734a3590da2b51c25ee57093f804eb263ed",
+        "tokenizer_config.json": "d00e52df51e242331b0a0a33925b36a39b40aabba4d6cfb44a94f5608ebf0c98",
+        "verification.json": "d6243a6fdf6e3a2c5f944721da6e0b69a080616ee28d7ea57b076b45c54dc006",
+        "vocab.txt": "f056a69b097422652053bf87565c35543e5d81540ca4b7dddd28de4157a969e0"
+      }
     }
   }
 }

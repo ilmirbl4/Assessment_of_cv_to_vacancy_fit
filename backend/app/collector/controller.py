@@ -62,11 +62,11 @@ class Controller:
                         if p.name.endswith((".json", ".jsonl", ".jsonl.gz"))
                     )
                 )
-                for path in paths:
+                for index, path in enumerate(paths):
                     if self.stop:
                         break
-                    await self._file(path, run_id)
-                    run_id = str(uuid4())
+                    file_run_id = run_id if index == 0 else str(uuid4())
+                    await self._file(path, file_run_id, limit=s.initial_vacancies_limit if initial else None)
                 success = not self.stop
             else:
                 finished = await c.collection.wait_run(api_run)
@@ -103,14 +103,18 @@ class Controller:
                 await c.database.pool.release(lock_conn)
         return success
 
-    async def _file(self, path: Any, run_id: Any) -> Any:
+    async def _file(self, path: Any, run_id: Any, *, limit: int | None = None) -> Any:
         c = self.c
         db = c.database
         s = c.settings
         sha, count = await asyncio.to_thread(inspect, path, s.json_max_bytes)
+        target = min(count, limit) if limit is not None else count
         old = await db.pool.fetchrow("SELECT * FROM source_batch WHERE checksum=$1", sha)
         if old and old["complete"]:
             return
+        cursor = old["cursor"] if old else 0
+        if cursor > target:
+            raise ValueError(f"Checkpoint {cursor} превышает выбранный предел {target}")
         if old:
             run_id = str(old["run_id"])
         now = c.clock.now()
@@ -128,11 +132,12 @@ class Controller:
                 run_id,
             )
         iterator = records(path, s.json_max_bytes)
-        cursor = old["cursor"] if old else 0
+        if limit is not None:
+            await db.pool.execute("UPDATE pipeline_state SET progress=$1,total=$2,updated_at=now()", cursor, target)
         for _ in islice(iterator, cursor):
             pass
         try:
-            while batch := list(islice(iterator, s.collector_batch_size)):
+            while batch := list(islice(iterator, min(s.collector_batch_size, target - cursor))):
                 if self.stop:
                     raise RuntimeError("Сбор остановлен; следующий запуск продолжит checkpoint")
                 position = cursor + len(batch)
@@ -156,9 +161,12 @@ class Controller:
                         )
                         await conn.execute("UPDATE source_batch SET cursor=$2 WHERE checksum=$1", sha, position)
                 cursor = position
-                await db.pool.execute("UPDATE pipeline_state SET progress=$1,total=$2,updated_at=now()", cursor, count)
+                await db.pool.execute("UPDATE pipeline_state SET progress=$1,total=$2,updated_at=now()", cursor, target)
+            if cursor != target:
+                raise ValueError(f"Файл закончился на записи {cursor}, ожидалось {target}")
             async with db.pool.acquire() as conn, conn.transaction():
-                await conn.execute("UPDATE source_batch SET complete=true WHERE checksum=$1", sha)
+                await conn.execute("UPDATE source_batch SET complete=$2 WHERE checksum=$1", sha, cursor == count)
+                await conn.execute("UPDATE pipeline_state SET progress=$1,total=$1,updated_at=now()", cursor)
                 await conn.execute(
                     "UPDATE ingestion_run SET status='success',finished_at=$2 WHERE id=$1", run_id, c.clock.now()
                 )

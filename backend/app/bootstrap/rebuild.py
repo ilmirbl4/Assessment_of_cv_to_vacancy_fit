@@ -8,6 +8,7 @@ from typing import Any
 
 from app.collector.normalizer import InvalidVacancyError, normalize
 from app.ml.vacancy_text import content_hash as legacy_content_hash
+from app.repositories.postgres.candidate_index import document_features, publish_documents
 from app.repositories.postgres.requirement_rows import (
     INSERT_COLUMNS,
     RECORD_COLUMNS,
@@ -48,7 +49,10 @@ async def rebuild(container: Any, pid: str, limit: int | None = None) -> str:
             WHERE v.id>$1
                 AND NOT coalesce(s.content_hash=v.content_hash AND s.source_revision={SOURCE_REVISION},false)
                 AND NOT coalesce(v.model_version=$3 AND a.content_hash=v.content_hash
-                    AND (NOT v.is_active OR e.embedding_input_hash=v.embedding_input_hash),false)
+                    AND (NOT v.is_active OR (e.embedding_input_hash=v.embedding_input_hash AND (NOT $8 OR EXISTS (
+                        SELECT FROM candidate_document d WHERE d.vacancy_id=v.id AND d.model_id=$2
+                        AND d.input_hash=v.embedding_input_hash
+                    )))),false)
             ORDER BY v.id LIMIT $5""",  # noqa: S608
             cursor,
             ids.bi_id,
@@ -57,6 +61,7 @@ async def rebuild(container: Any, pid: str, limit: int | None = None) -> str:
             BATCH_SIZE if limit is None else min(BATCH_SIZE, limit - prepared),
             ids.bi_dim,
             ids.ner_id,
+            ml.hybrid_retrieval,
         )
         if not rows:
             break
@@ -64,7 +69,9 @@ async def rebuild(container: Any, pid: str, limit: int | None = None) -> str:
         legacy_keys = {}
         for row in rows:
             try:
-                norm = normalize(row["raw_payload"] or {}, timezone=container.settings.app_timezone)
+                norm = normalize(
+                    row["raw_payload"] or {}, timezone=container.settings.app_timezone, use_r03=ml.hybrid_retrieval
+                )
                 if norm.id != row["source_id"]:
                     raise InvalidVacancyError("ID в raw_payload отличается от ID вакансии")
             except InvalidVacancyError as exc:
@@ -78,7 +85,10 @@ async def rebuild(container: Any, pid: str, limit: int | None = None) -> str:
                 v
                 for row, v in zip(rows, norms, strict=True)
                 if row["is_active"]
-                and not (row["vector_key"] == v.embedding_input_hash or row["legacy_vector_key"] == legacy_keys[v.id])
+                and not (
+                    row["vector_key"] == v.embedding_input_hash
+                    or (not ml.hybrid_retrieval and row["legacy_vector_key"] == legacy_keys[v.id])
+                )
             ]
         )
         await store_missing_groups(container, requirements)
@@ -101,6 +111,9 @@ async def rebuild(container: Any, pid: str, limit: int | None = None) -> str:
                     "embedding_hash": row["previous_embedding_key"].hex() if row["previous_embedding_key"] else None,
                 },
             }
+            if v.retrieval_text is not None and row["is_active"]:
+                analysis["r03"] = v.retrieval_text
+                analysis["terms"] = document_features(v.retrieval_text)
             if v.id in vectors:
                 analysis["embedding"] = list(vectors[v.id])
             staged.append((job, row["id"], row["content_hash"], analysis, row["source_revision"]))
@@ -190,9 +203,10 @@ async def apply_staged(container: Any, job: str, pid: str) -> None:
             WHERE s.job_id=$1 AND s.content_hash=v.content_hash AND s.source_revision={SOURCE_REVISION}
                 AND e.vacancy_id=v.id AND e.model_id=$2
                 AND e.embedding_input_hash IS DISTINCT FROM decode(s.analysis->>'embedding_hash','hex')
-                AND e.content_hash=decode(s.analysis->>'legacy_hash','hex')""",  # noqa: S608
+                AND NOT $3 AND e.content_hash=decode(s.analysis->>'legacy_hash','hex')""",  # noqa: S608
             job,
             ids.bi_id,
+            ml.hybrid_retrieval,
         )
         await conn.execute(
             f"""DELETE FROM vacancy_requirement r USING staged_vacancy s JOIN vacancy v ON v.id=s.vacancy_id
@@ -236,6 +250,33 @@ async def apply_staged(container: Any, job: str, pid: str) -> None:
             job,
             ml.vacancy_model_version,
         )
+        if ml.hybrid_retrieval:
+            cursor = 0
+            while rows := await conn.fetch(
+                """SELECT v.id,v.source_id,v.embedding_input_hash,s.analysis->>'r03' AS r03,
+                    s.analysis->'terms' AS terms
+                FROM staged_vacancy s JOIN vacancy v ON v.id=s.vacancy_id
+                WHERE s.job_id=$1 AND v.id>$2 AND v.is_active AND s.analysis ? 'r03'
+                    AND v.embedding_input_hash=decode(s.analysis->>'embedding_hash','hex')
+                ORDER BY v.id LIMIT $3""",
+                job,
+                cursor,
+                BATCH_SIZE,
+            ):
+                await publish_documents(
+                    conn,
+                    ids.bi_id,
+                    [(r["id"], r["source_id"], r["r03"], r["embedding_input_hash"], r["terms"]) for r in rows],
+                )
+                cursor = rows[-1]["id"]
+            missing_lexical = await conn.fetchval(
+                """SELECT count(*) FROM vacancy v WHERE v.is_active AND NOT EXISTS
+                (SELECT FROM candidate_document d WHERE d.vacancy_id=v.id AND d.model_id=$1
+                    AND d.input_hash=v.embedding_input_hash)""",
+                ids.bi_id,
+            )
+            if missing_lexical:
+                raise RuntimeError(f"Не готов индекс BM25 для {missing_lexical} вакансий")
         missing = await conn.fetchval(
             """SELECT count(*) FROM vacancy v WHERE v.is_active AND NOT EXISTS
             (SELECT FROM vacancy_embedding e WHERE e.vacancy_id=v.id AND e.model_id=$1
@@ -278,23 +319,76 @@ async def apply_staged(container: Any, job: str, pid: str) -> None:
                 behind,
             )
             await invalidate_matching(conn)
-        model_id, dim = ids.bi_id, ids.bi_dim
-        index_name = f"ix_vemb_hnsw_m{model_id}"
-        valid = await conn.fetchval(
-            "SELECT indisvalid AND indisready FROM pg_index WHERE indexrelid=to_regclass($1)", index_name
-        )
-        if valid is False:
-            await conn.execute(f"DROP INDEX {index_name}")
-        await conn.execute(
-            f"""CREATE INDEX IF NOT EXISTS {index_name} ON vacancy_embedding
-            USING hnsw ((embedding::halfvec({dim})) halfvec_ip_ops)
-            WITH(m=16,ef_construction=64) WHERE model_id={model_id}"""
-        )
+        await registry.ensure_index(conn)
         await registry.commit(conn)
         await conn.execute("UPDATE processing_job SET status='success',updated_at=now() WHERE id=$1", job)
         await conn.execute(
             "UPDATE pipeline_state SET pipeline_id=$1,phase='ready',progress=total,error=NULL,updated_at=now()", pid
         )
+
+
+async def activate_ce_only(container: Any, previous: dict[str, int]) -> dict[str, int]:
+    """Activate a changed scorer after checking existing analysis and index identities."""
+    db, ids = container.database, container.repos.models._active
+    registry = container.repos.models
+    if previous.get("ner") != ids.ner_id or previous.get("bi_encoder") != ids.bi_id:
+        raise RuntimeError("Активация только CE требует прежних моделей GLiNER и USER2")
+    async with db.pool.acquire() as conn, conn.transaction():
+        await conn.execute("LOCK TABLE vacancy IN SHARE ROW EXCLUSIVE MODE")
+        state = await conn.fetchrow("SELECT pipeline_id,phase,initial_complete FROM pipeline_state FOR UPDATE")
+        if not state or state["phase"] != "ready" or not state["initial_complete"]:
+            raise RuntimeError("Завершите подготовку каталога до смены CE")
+        await require_complete(conn, container, "ce-only-verification")
+        bad_resumes = await conn.fetchval(
+            """SELECT count(*) FROM resume r WHERE r.status='ready' AND (
+                r.model_version IS DISTINCT FROM $1 OR NOT EXISTS (
+                    SELECT FROM resume_analysis a WHERE a.resume_id=r.id AND a.pipeline_id=$1
+                        AND a.model_id=$2 AND a.dim=$3
+                )
+            )""",
+            container.ml.resume_model_version,
+            ids.bi_id,
+            ids.bi_dim,
+        )
+        if bad_resumes:
+            raise RuntimeError(f"Несовместимый анализ у {bad_resumes} готовых резюме")
+        if ids.hybrid:
+            missing = await conn.fetchval(
+                """SELECT count(*) FROM vacancy v WHERE v.is_active AND NOT EXISTS (
+                    SELECT FROM candidate_document d WHERE d.vacancy_id=v.id AND d.model_id=$1
+                        AND d.input_hash=v.embedding_input_hash
+                )""",
+                ids.bi_id,
+            )
+            if missing:
+                raise RuntimeError(f"Отсутствует актуальный BM25 для {missing} вакансий")
+        index = await conn.fetchval(
+            "SELECT indisvalid AND indisready FROM pg_index WHERE indexrelid=to_regclass($1)",
+            f"ix_vemb_hnsw_m{ids.bi_id}",
+        )
+        if index is not True:
+            raise RuntimeError("Индекс HNSW активного энкодера недоступен")
+        reused = dict(
+            await conn.fetchrow(
+                """SELECT (SELECT count(*) FROM vacancy_analysis WHERE pipeline_id=$1) AS vacancy_analysis,
+                (SELECT count(*) FROM vacancy_embedding WHERE model_id=$2) AS vacancy_embeddings,
+                (SELECT count(*) FROM requirement_embedding WHERE model_id=$2) AS requirement_embeddings,
+                (SELECT count(*) FROM resume_analysis WHERE pipeline_id=$3) AS resumes""",
+                container.ml.vacancy_model_version,
+                ids.bi_id,
+                container.ml.resume_model_version,
+            )
+        )
+        if state["pipeline_id"] != container.pipeline_id:
+            # Current recommendations are dependent on the scorer. Scalar coverage
+            # and cache records stay isolated by their old model/pipeline IDs.
+            await conn.execute("DELETE FROM recommendation_set")
+            await registry.commit(conn)
+            await conn.execute(
+                "UPDATE pipeline_state SET pipeline_id=$1,error=NULL,updated_at=now()", container.pipeline_id
+            )
+    log.info("Scorer activation: reused=%s recomputed_ner=0 recomputed_embeddings=0", reused)
+    return reused
 
 
 async def invalidate_matching(conn: Any) -> None:
