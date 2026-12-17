@@ -406,9 +406,7 @@ class PgVacancyRepository:
                 out[text] = decision
         return out
 
-    async def save_gate_decisions(
-        self, gate_version: str, decisions: Mapping[str, tuple[float, bool]]
-    ) -> None:
+    async def save_gate_decisions(self, gate_version: str, decisions: Mapping[str, tuple[float, bool]]) -> None:
         """Записывает версионированные решения Gate LR (p_na, is_assessable)."""
         if not decisions:
             return

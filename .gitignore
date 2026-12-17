@@ -3,7 +3,6 @@
 **/.env
 deploy/db.env
 deploy/backup.env
-.claude/
 /integration_kit/
 /rubert-mini-frida-stage2-onnx.zip
 models/*/
@@ -19,3 +18,4 @@ data/input/*
 data/reference/*.gz
 data/reference/*.jsonl
 **/__pycache__/
+docs/*

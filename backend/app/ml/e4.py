@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 from joblib.numpy_pickle import NumpyArrayWrapper, NumpyUnpickler
@@ -60,55 +60,335 @@ E4_COVERAGE_PROFILE = {
 WORD_RE = re.compile(r"[^\W_]+")
 NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
 
-STOPWORDS = frozenset({
-    "и", "в", "во", "на", "с", "со", "по", "для", "от", "до", "из", "к", "ко", "у", "о", "об", "обо",
-    "при", "или", "либо", "а", "но", "да", "как", "так", "же", "ли", "бы", "то", "за", "над", "под",
-    "между", "через", "после", "перед", "около", "среди", "внутри", "вне", "кроме", "включая",
-    "это", "этот", "эта", "эти", "этих", "этим", "тот", "та", "те", "тех", "все", "всех", "всей",
-    "свой", "своих", "своей", "своего", "его", "ее", "их", "который", "которая", "которые", "которых",
-    "быть", "есть", "был", "была", "были", "будет", "может", "должен", "должна", "должны",
-    "знание", "знания", "знаний", "знать", "знаком", "знакомство",
-    "умение", "умения", "уметь",
-    "навык", "навыки", "навыков", "навыками",
-    "владение", "владеть", "уверенный", "уверенное", "уверенного", "базовый", "базовые",
-    "наличие", "иметь", "имеющий", "имеющие",
-    "опыт", "опыта", "стаж", "стажа", "работа", "работы", "работе", "работать", "рабочий", "рабочих",
-    "область", "области", "сфера", "сфере", "направление", "направлению", "часть", "части",
-    "основа", "основы", "основ", "правило", "правила", "правил", "порядок", "порядка",
-    "принцип", "принципы", "принципов", "норма", "нормы", "норм", "требование", "требования", "требований",
-    "способность", "готовность", "желание", "стремление",
-    "обязателен", "обязательно", "желателен", "желательно", "приветствуется", "преимуществом",
-    "уровень", "уровне", "уровня", "высокий", "высоком", "хороший", "хорошее",
-    "проведение", "проведения", "выполнение", "выполнения", "осуществление", "осуществления",
-    "обеспечение", "обеспечения", "организация", "организации", "соблюдение", "соблюдения",
-    "использование", "использования", "использованием", "применение", "применения", "применением",
-    "участие", "участия", "понимание", "понимания", "ведение", "ведения", "контроль", "контроля",
-    "соответствующий", "соответствующей", "соответствии", "установленный", "установленном",
-    "действующий", "действующей", "действующих", "действующего", "современный", "современных",
-    "различный", "различных", "основной", "основных", "основные", "общий", "общие", "общих",
-    "профессиональный", "профессиональной", "профессионального", "профессиональных",
-    "специальность", "специальности", "профессия", "профессии", "должность", "должности",
-    "не", "нет", "без", "менее", "более", "свыше", "год", "года", "лет", "месяц", "месяца", "месяцев",
-})
+STOPWORDS = frozenset(
+    {
+        "и",
+        "в",
+        "во",
+        "на",
+        "с",
+        "со",
+        "по",
+        "для",
+        "от",
+        "до",
+        "из",
+        "к",
+        "ко",
+        "у",
+        "о",
+        "об",
+        "обо",
+        "при",
+        "или",
+        "либо",
+        "а",
+        "но",
+        "да",
+        "как",
+        "так",
+        "же",
+        "ли",
+        "бы",
+        "то",
+        "за",
+        "над",
+        "под",
+        "между",
+        "через",
+        "после",
+        "перед",
+        "около",
+        "среди",
+        "внутри",
+        "вне",
+        "кроме",
+        "включая",
+        "это",
+        "этот",
+        "эта",
+        "эти",
+        "этих",
+        "этим",
+        "тот",
+        "та",
+        "те",
+        "тех",
+        "все",
+        "всех",
+        "всей",
+        "свой",
+        "своих",
+        "своей",
+        "своего",
+        "его",
+        "ее",
+        "их",
+        "который",
+        "которая",
+        "которые",
+        "которых",
+        "быть",
+        "есть",
+        "был",
+        "была",
+        "были",
+        "будет",
+        "может",
+        "должен",
+        "должна",
+        "должны",
+        "знание",
+        "знания",
+        "знаний",
+        "знать",
+        "знаком",
+        "знакомство",
+        "умение",
+        "умения",
+        "уметь",
+        "навык",
+        "навыки",
+        "навыков",
+        "навыками",
+        "владение",
+        "владеть",
+        "уверенный",
+        "уверенное",
+        "уверенного",
+        "базовый",
+        "базовые",
+        "наличие",
+        "иметь",
+        "имеющий",
+        "имеющие",
+        "опыт",
+        "опыта",
+        "стаж",
+        "стажа",
+        "работа",
+        "работы",
+        "работе",
+        "работать",
+        "рабочий",
+        "рабочих",
+        "область",
+        "области",
+        "сфера",
+        "сфере",
+        "направление",
+        "направлению",
+        "часть",
+        "части",
+        "основа",
+        "основы",
+        "основ",
+        "правило",
+        "правила",
+        "правил",
+        "порядок",
+        "порядка",
+        "принцип",
+        "принципы",
+        "принципов",
+        "норма",
+        "нормы",
+        "норм",
+        "требование",
+        "требования",
+        "требований",
+        "способность",
+        "готовность",
+        "желание",
+        "стремление",
+        "обязателен",
+        "обязательно",
+        "желателен",
+        "желательно",
+        "приветствуется",
+        "преимуществом",
+        "уровень",
+        "уровне",
+        "уровня",
+        "высокий",
+        "высоком",
+        "хороший",
+        "хорошее",
+        "проведение",
+        "проведения",
+        "выполнение",
+        "выполнения",
+        "осуществление",
+        "осуществления",
+        "обеспечение",
+        "обеспечения",
+        "организация",
+        "организации",
+        "соблюдение",
+        "соблюдения",
+        "использование",
+        "использования",
+        "использованием",
+        "применение",
+        "применения",
+        "применением",
+        "участие",
+        "участия",
+        "понимание",
+        "понимания",
+        "ведение",
+        "ведения",
+        "контроль",
+        "контроля",
+        "соответствующий",
+        "соответствующей",
+        "соответствии",
+        "установленный",
+        "установленном",
+        "действующий",
+        "действующей",
+        "действующих",
+        "действующего",
+        "современный",
+        "современных",
+        "различный",
+        "различных",
+        "основной",
+        "основных",
+        "основные",
+        "общий",
+        "общие",
+        "общих",
+        "профессиональный",
+        "профессиональной",
+        "профессионального",
+        "профессиональных",
+        "специальность",
+        "специальности",
+        "профессия",
+        "профессии",
+        "должность",
+        "должности",
+        "не",
+        "нет",
+        "без",
+        "менее",
+        "более",
+        "свыше",
+        "год",
+        "года",
+        "лет",
+        "месяц",
+        "месяца",
+        "месяцев",
+    }
+)
 
 _RU_ENDINGS = (
-    "иями", "ями", "ами", "его", "ого", "ему", "ому", "ыми", "ими", "ать", "ять", "ить", "еть", "уть",
-    "ться", "тся", "вши", "ивш", "ывш", "ющ", "ащ", "ящ", "ущ", "ем", "им", "ом", "ым",
-    "ая", "яя", "ое", "ее", "ые", "ие", "ой", "ей", "ий", "ый", "ую", "юю",
-    "ам", "ям", "ах", "ях", "ов", "ев", "ии", "ия", "ию", "ием", "ью", "ья", "ье",
-    "ла", "ли", "ло", "ть", "ти",
-    "а", "я", "о", "е", "ы", "и", "у", "ю", "й", "ь",
+    "иями",
+    "ями",
+    "ами",
+    "его",
+    "ого",
+    "ему",
+    "ому",
+    "ыми",
+    "ими",
+    "ать",
+    "ять",
+    "ить",
+    "еть",
+    "уть",
+    "ться",
+    "тся",
+    "вши",
+    "ивш",
+    "ывш",
+    "ющ",
+    "ащ",
+    "ящ",
+    "ущ",
+    "ем",
+    "им",
+    "ом",
+    "ым",
+    "ая",
+    "яя",
+    "ое",
+    "ее",
+    "ые",
+    "ие",
+    "ой",
+    "ей",
+    "ий",
+    "ый",
+    "ую",
+    "юю",
+    "ам",
+    "ям",
+    "ах",
+    "ях",
+    "ов",
+    "ев",
+    "ии",
+    "ия",
+    "ию",
+    "ием",
+    "ью",
+    "ья",
+    "ье",
+    "ла",
+    "ли",
+    "ло",
+    "ть",
+    "ти",
+    "а",
+    "я",
+    "о",
+    "е",
+    "ы",
+    "и",
+    "у",
+    "ю",
+    "й",
+    "ь",
 )
 
 ROMAN_TO_INT = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6}
 WORD_NUM_TO_INT = {
-    "один": 1, "одного": 1, "одной": 1, "первый": 1, "первой": 1, "первого": 1, "первая": 1,
-    "два": 2, "двух": 2, "второй": 2, "второго": 2, "вторая": 2,
-    "три": 3, "трех": 3, "третий": 3, "третьего": 3, "третья": 3,
-    "четыре": 4, "четырех": 4, "четвертый": 4, "четвертого": 4,
-    "пять": 5, "пяти": 5, "пятый": 5, "пятого": 5,
-    "шесть": 6, "шести": 6, "семь": 7, "семи": 7, "восемь": 8, "десять": 10,
-    "полгода": 0.5, "полугода": 0.5,
+    "один": 1,
+    "одного": 1,
+    "одной": 1,
+    "первый": 1,
+    "первой": 1,
+    "первого": 1,
+    "первая": 1,
+    "два": 2,
+    "двух": 2,
+    "второй": 2,
+    "второго": 2,
+    "вторая": 2,
+    "три": 3,
+    "трех": 3,
+    "третий": 3,
+    "третьего": 3,
+    "третья": 3,
+    "четыре": 4,
+    "четырех": 4,
+    "четвертый": 4,
+    "четвертого": 4,
+    "пять": 5,
+    "пяти": 5,
+    "пятый": 5,
+    "пятого": 5,
+    "шесть": 6,
+    "шести": 6,
+    "семь": 7,
+    "семи": 7,
+    "восемь": 8,
+    "десять": 10,
+    "полгода": 0.5,
+    "полугода": 0.5,
 }
 
 
@@ -125,24 +405,29 @@ def canonical_req_type(req_type: str) -> str:
 
 
 def gate_norm(text: str) -> str:
+    """Normalize text for Gate LR caching and inference."""
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
 def gate_text_hash(text: str) -> str:
+    """Compute SHA-256 hex digest of normalized Gate LR input."""
     return hashlib.sha256(gate_norm(text).encode("utf-8")).hexdigest()
 
 
 def norm_text(s: str) -> str:
+    """Normalize Unicode text and lowercase with ё->е folding."""
     return unicodedata.normalize("NFKC", s).casefold().replace("ё", "е")
 
 
 @lru_cache(maxsize=32000)
 def norm_tokens(s: str) -> tuple[str, ...]:
+    """Tokenize normalized text into word tokens."""
     return tuple(WORD_RE.findall(norm_text(s)))
 
 
 @lru_cache(maxsize=64000)
 def stem_word(w: str) -> str:
+    """Return lightweight Russian/English stem for a token."""
     if len(w) <= 3 or w.isdigit():
         return w
     if not any("а" <= ch <= "я" for ch in w):
@@ -159,11 +444,13 @@ def stem_word(w: str) -> str:
 
 @lru_cache(maxsize=32000)
 def stem_seq(s: str) -> tuple[str, ...]:
+    """Return sequence of stemmed tokens for text."""
     return tuple(stem_word(w) for w in norm_tokens(s))
 
 
 @lru_cache(maxsize=32000)
 def key_tokens_and_stems(s: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Extract non-stopword tokens and their stems."""
     toks = norm_tokens(s)
     kt = []
     ks = []
@@ -178,6 +465,7 @@ def key_tokens_and_stems(s: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
 
 
 def has_negated_stem(text: str, target_stems: set[str], window: int = 3) -> bool:
+    """Check if any target stem appears within a negation window."""
     if not target_stems:
         return False
     toks = norm_tokens(text)
@@ -206,6 +494,7 @@ _EXACT_ID_NUM_RE = re.compile(r"\b(\d+[а-яa-z]+|[а-яa-z]+\d+|\d+(?:[.,]\d+)?
 
 
 def parse_required_months(text: str) -> tuple[float | None, bool]:
+    """Parse required experience duration in months and no-experience flag."""
     nt = norm_text(text)
     if re.search(r"\bбез\s+(?:предъявления\s+)?(?:требован\w+\s+к\s+)?(?:опыт\w*|стаж\w*)", nt):
         return 0.0, True
@@ -242,6 +531,7 @@ def parse_required_months(text: str) -> tuple[float | None, bool]:
 
 
 def extract_numeric_constraints(text: str) -> dict[str, Any]:
+    """Extract duration and exact code constraints from requirement text."""
     nt = norm_text(text)
     min_months, no_exp = parse_required_months(nt)
     dur_spans = [m.span() for m in _LOWER_BOUND_RE.finditer(nt)] + [m.span() for m in _PLAIN_DUR_RE.finditer(nt)]
@@ -267,8 +557,21 @@ REF_MONTH = 6
 REF_YM = REF_YEAR * 12 + REF_MONTH
 
 MONTH_MAP = {
-    "январ": 1, "феврал": 2, "март": 3, "апрел": 4, "ма": 5, "май": 5, "мая": 5, "мае": 5,
-    "июн": 6, "июл": 7, "август": 8, "сентябр": 9, "октябр": 10, "ноябр": 11, "декабр": 12,
+    "январ": 1,
+    "феврал": 2,
+    "март": 3,
+    "апрел": 4,
+    "ма": 5,
+    "май": 5,
+    "мая": 5,
+    "мае": 5,
+    "июн": 6,
+    "июл": 7,
+    "август": 8,
+    "сентябр": 9,
+    "октябр": 10,
+    "ноябр": 11,
+    "декабр": 12,
 }
 
 _WISH_SPLIT_RE = re.compile(
@@ -332,11 +635,39 @@ LANGUAGE_PATTERNS: dict[str, re.Pattern[str]] = {
 }
 
 EDU_DOMAINS: dict[str, tuple[str, ...]] = {
-    "med": ("медицин", "лечеб", "педиатр", "сестрин", "стоматолог", "фармацевт", "акушер", "гинеколог", "терапи", "хирург", "кардиолог", "фельдшер"),
+    "med": (
+        "медицин",
+        "лечеб",
+        "педиатр",
+        "сестрин",
+        "стоматолог",
+        "фармацевт",
+        "акушер",
+        "гинеколог",
+        "терапи",
+        "хирург",
+        "кардиолог",
+        "фельдшер",
+    ),
     "law": ("юрид", "юриспруденц", "правов", "правовед", "судеб", "уголовн", "гражданск"),
     "econ": ("эконом", "финанс", "бухгалтер", "налог", "кредит", "аудит", "банков"),
     "ped": ("педагог", "учител", "воспитател", "дошкольн", "преподава"),
-    "tech": ("технич", "технолог", "инженер", "машиностр", "механ", "электро", "теплотехн", "теплов", "автоматиз", "приборостр", "металлург", "свароч", "радиотехн", "энергет"),
+    "tech": (
+        "технич",
+        "технолог",
+        "инженер",
+        "машиностр",
+        "механ",
+        "электро",
+        "теплотехн",
+        "теплов",
+        "автоматиз",
+        "приборостр",
+        "металлург",
+        "свароч",
+        "радиотехн",
+        "энергет",
+    ),
     "build": ("строител", "архитектур", "монтаж", "промышленн", "гражданск"),
     "it": ("информатик", "программ", "информац", "компьютер", "вычислит", "математ"),
     "agro": ("агроном", "сельск", "ветеринар", "зоотехн", "лесн"),
@@ -355,12 +686,24 @@ def _month_num(word: str) -> int:
 
 
 def parse_lang_level(text: str) -> int | None:
+    """Parse language proficiency level (1..4) from text."""
     nt = norm_text(text)
-    if re.search(r"\b(?:c1|c2|с1|с2|advanced|proficiency|свободн\w*|в\s+совершенстве|совершенств\w*|родн\w*|высок\w*\s+уров\w*)\b", nt):
+    if re.search(
+        r"\b(?:c1|c2|с1|с2|advanced|proficiency|свободн\w*|в\s+совершенстве|"
+        r"совершенств\w*|родн\w*|высок\w*\s+уров\w*)\b",
+        nt,
+    ):
         return 4
-    if re.search(r"\b(?:b2|в2|upper[-\s]?intermediate|выше\s+среднего|уверенн\w*\s+уров\w*|рабоч\w*\s+уров\w*)\b", nt):
+    if re.search(
+        r"\b(?:b2|в2|upper[-\s]?intermediate|выше\s+среднего|уверенн\w*\s+уров\w*|рабоч\w*\s+уров\w*)\b",
+        nt,
+    ):
         return 3
-    if re.search(r"\b(?:b1|в1|pre[-\s]?intermediate|intermediate|средн\w*\s+уров\w*|читаю\s+(?:несложн|техническ|профессиональн)|чтени\w+\s+(?:и\s+перевод|техническ|документац))\b", nt):
+    if re.search(
+        r"\b(?:b1|в1|pre[-\s]?intermediate|intermediate|средн\w*\s+уров\w*|"
+        r"читаю\s+(?:несложн|техническ|профессиональн)|чтени\w+\s+(?:и\s+перевод|техническ|документац))\b",
+        nt,
+    ):
         return 2
     if re.search(r"\b(?:a1|a2|а1|а2|elementary|beginner|базов\w*|начальн\w*|со\s+словарем)\b", nt):
         return 1
@@ -368,6 +711,7 @@ def parse_lang_level(text: str) -> int | None:
 
 
 def parse_driver_categories(text: str) -> frozenset[str]:
+    """Parse driver license categories from text."""
     cats: set[str] = set()
     for m in re.finditer(
         r"(?:категори[яиюейм]*|прав\w*\s+кат\.?)\s*[:№«\"']?\s*([АВСТДЕМABCTDEM,\s/иили]+)",
@@ -385,6 +729,8 @@ def parse_driver_categories(text: str) -> frozenset[str]:
 
 @dataclass
 class ResumeSpan:
+    """Atomic lossless span extracted from resume text."""
+
     start: int
     end: int
     text: str
@@ -401,6 +747,8 @@ class ResumeSpan:
 
 @dataclass
 class ExpEntry:
+    """Parsed work or practice experience entry."""
+
     span: ResumeSpan
     ym_start: int
     ym_end: int
@@ -411,6 +759,8 @@ class ExpEntry:
 
 @dataclass
 class EduEntry:
+    """Parsed education entry."""
+
     span: ResumeSpan
     levels: frozenset[str]
     domains: frozenset[str]
@@ -419,6 +769,8 @@ class EduEntry:
 
 @dataclass
 class LangEntry:
+    """Parsed language proficiency entry."""
+
     span: ResumeSpan
     lang: str
     level: int | None
@@ -426,6 +778,8 @@ class LangEntry:
 
 @dataclass
 class CertEntry:
+    """Parsed certificate, license, or clearance entry."""
+
     span: ResumeSpan
     kind: str
     stems: frozenset[str]
@@ -436,6 +790,8 @@ class CertEntry:
 
 @dataclass
 class QualEntry:
+    """Parsed qualification rank or category entry."""
+
     span: ResumeSpan
     rank: int | None
     category: int | None
@@ -445,6 +801,8 @@ class QualEntry:
 
 @dataclass
 class ResumeProfile:
+    """Structured resume representation for E4 typed handlers."""
+
     resume_id: str
     text: str
     spans: list[ResumeSpan]
@@ -486,7 +844,10 @@ def _split_atomic_spans(text: str, tok_size_fn: Callable[[str], int]) -> list[tu
         if line_str.startswith("#"):
             if any(k in low for k in ("образован", "обучен", "диплом")):
                 section = "EDUCATION"
-            elif any(k in low for k in ("опыт", "путь", "практик", "участок", "служба", "бригада", "сети", "монтаж", "подряд")):
+            elif any(
+                k in low
+                for k in ("опыт", "путь", "практик", "участок", "служба", "бригада", "сети", "монтаж", "подряд")
+            ):
                 section = "EXPERIENCE"
             elif any(k in low for k in ("дополнительн", "навык", "сертификат", "квалификац")):
                 section = "SKILLS_CERT"
@@ -566,13 +927,13 @@ def _extract_date_intervals(line: str) -> list[tuple[int, int]]:
 
     for m in _SINCE_MON_YEAR_RE.finditer(line):
         ym1 = int(m.group(2)) * 12 + _month_num(m.group(1))
-        if REF_YM >= ym1:
+        if ym1 <= REF_YM:
             intervals.append((ym1, REF_YM))
 
     for m in _SINCE_YEAR_WORK_RE.finditer(line):
         yr = int(m.group(1) or m.group(2))
         ym1 = yr * 12 + 6
-        if REF_YM >= ym1:
+        if ym1 <= REF_YM:
             intervals.append((ym1, REF_YM))
     return intervals
 
@@ -604,6 +965,7 @@ def build_resume_profile(
     text: str,
     tok_size_fn: Callable[[str], int] | None = None,
 ) -> ResumeProfile:
+    """Build structured ResumeProfile once per resume."""
     t0 = time.perf_counter()
     counter_fn = tok_size_fn or _default_tok_counter
     raw_spans = _split_atomic_spans(text, counter_fn)
@@ -688,14 +1050,13 @@ def build_resume_profile(
             r"\b(?:высш\w*\s+(?:\w+\s+)?образован\w*|университет\w*|академи[яиюей]|"
             r"бакалавр\w*|магистр\w*|специалитет\w*|вуз\b|институт\w*)\b",
             nt,
+        ) and (
+            "институт" not in nt
+            or sp.section == "EDUCATION"
+            or re.search(r"\b(?:19|20)\d{2}\s*(?:г\.?|год)", nt)
+            or "окончил" in nt
         ):
-            if (
-                "институт" not in nt
-                or sp.section == "EDUCATION"
-                or re.search(r"\b(?:19|20)\d{2}\s*(?:г\.?|год)", nt)
-                or "окончил" in nt
-            ):
-                levels.add("HIGHER")
+            levels.add("HIGHER")
         if re.search(
             r"\b(?:средн\w*[-\s]+профессиональн\w*|средн\w*[-\s]+специальн\w*|средн\w*[-\s]+техническ\w*|"
             r"колледж\w*|техникум\w*|училищ\w*)\b",
@@ -720,7 +1081,10 @@ def build_resume_profile(
             if pat.search(nt):
                 lang_entries.append(LangEntry(span=sp, lang=lang_id, level=parse_lang_level(nt)))
 
-        if re.search(r"\b(?:медицинск\w*\s+книжк\w*|санитарн\w*\s+книжк\w*|лмк|санитарн\w*\s+минимум|санминимум)\b", nt):
+        if re.search(
+            r"\b(?:медицинск\w*\s+книжк\w*|санитарн\w*\s+книжк\w*|лмк|санитарн\w*\s+минимум|санминимум)\b",
+            nt,
+        ):
             cert_entries.append(CertEntry(span=sp, kind="med_book", stems=sp.stem_set))
         if re.search(r"\b(?:медицинск\w*\s+осмотр\w*|медосмотр\w*|приказ\w*\s*(?:№\s*)?(?:29н|302н))\b", nt):
             cert_entries.append(CertEntry(span=sp, kind="med_exam", stems=sp.stem_set))
@@ -763,7 +1127,10 @@ def build_resume_profile(
 
         cat_val = None
         if not re.search(r"\b(?:водительск\w*|прав\w*|тракторист\w*)\b", nt):
-            cm = re.search(r"\b(высш\w*|перв\w*|втор\w*|1|2)\s*(?:-?[яйая]+\s*)?(?:квалификационн\w*\s+)?категори\w*", nt)
+            cm = re.search(
+                r"\b(высш\w*|перв\w*|втор\w*|1|2)\s*(?:-?[яйая]+\s*)?(?:квалификационн\w*\s+)?категори\w*",
+                nt,
+            )
             if cm:
                 cw = cm.group(1)
                 if cw.startswith("высш"):
@@ -831,18 +1198,46 @@ _QUAL_TRIGGER_RE = re.compile(
 )
 _DRIVER_GUARD_RE = re.compile(r"\b(?:водительск\w*|прав\w*\s+категори\w*|тракторист\w*|тракторн\w*)\b", re.I)
 
-_ABSTRACT_TRAIT_STEMS = frozenset({
-    stem_word(w)
-    for w in (
-        "ответственность", "ответсвенность", "аккуратность", "внимательность", "дисциплинированность",
-        "исполнительность", "коммуникабельность", "пунктуальность", "стрессоустойчивость",
-        "доброжелательность", "добросовестность", "добросовестно", "честность", "порядочность",
-        "вежливость", "тактичность", "инициативность", "самостоятельность", "обучаемость",
-        "трудолюбие", "отзывчивость", "терпеливость", "толерантность", "хладнокровие",
-        "многозадачность", "целеустремленность", "стрессоустойчивый", "ответственный",
-        "системно", "аналитический", "активность", "энергичность", "усидчивость",
-    )
-})
+_ABSTRACT_TRAIT_STEMS = frozenset(
+    {
+        stem_word(w)
+        for w in (
+            "ответственность",
+            "ответсвенность",
+            "аккуратность",
+            "внимательность",
+            "дисциплинированность",
+            "исполнительность",
+            "коммуникабельность",
+            "пунктуальность",
+            "стрессоустойчивость",
+            "доброжелательность",
+            "добросовестность",
+            "добросовестно",
+            "честность",
+            "порядочность",
+            "вежливость",
+            "тактичность",
+            "инициативность",
+            "самостоятельность",
+            "обучаемость",
+            "трудолюбие",
+            "отзывчивость",
+            "терпеливость",
+            "толерантность",
+            "хладнокровие",
+            "многозадачность",
+            "целеустремленность",
+            "стрессоустойчивый",
+            "ответственный",
+            "системно",
+            "аналитический",
+            "активность",
+            "энергичность",
+            "усидчивость",
+        )
+    }
+)
 
 
 def _extract_quoted_groups(text: str) -> list[tuple[str, ...]]:
@@ -870,6 +1265,7 @@ def _best_spans_in_window(profile: ResumeProfile, win_a: int, win_b: int, target
 
 
 def handle_qualification(req_text: str, profile: ResumeProfile) -> tuple[int, list[ResumeSpan], str]:
+    """Evaluate qualification rank, category, or level requirement."""
     nt = norm_text(req_text)
     rm = re.search(r"\b([1-8])\s*(?:-?[йгому]+\s*)?разряд\w*", nt)
     req_rank = int(rm.group(1)) if rm else None
@@ -894,8 +1290,17 @@ def handle_qualification(req_text: str, profile: ResumeProfile) -> tuple[int, li
     qual_stop = {
         stem_word(w)
         for w in (
-            "разряд", "категория", "квалификация", "квалификационный", "уровень",
-            "высшая", "первая", "вторая", "удостоверение", "свидетельство", "рабочий",
+            "разряд",
+            "категория",
+            "квалификация",
+            "квалификационный",
+            "уровень",
+            "высшая",
+            "первая",
+            "вторая",
+            "удостоверение",
+            "свидетельство",
+            "рабочий",
         )
     }
     prof_stems = {s for s in q_ks if s not in qual_stop}
@@ -917,6 +1322,7 @@ def handle_qualification(req_text: str, profile: ResumeProfile) -> tuple[int, li
 
 
 def handle_language(req_text: str, profile: ResumeProfile) -> tuple[int, list[ResumeSpan], str]:
+    """Evaluate language proficiency requirement."""
     nt = norm_text(req_text)
     target_langs = [lid for lid, pat in LANGUAGE_PATTERNS.items() if pat.search(nt)]
     generic_foreign = bool(re.search(r"\bиностранн\w*\s+язык\w*\b", nt))
@@ -947,6 +1353,7 @@ def handle_language(req_text: str, profile: ResumeProfile) -> tuple[int, list[Re
 
 
 def handle_certification(req_text: str, profile: ResumeProfile) -> tuple[int, list[ResumeSpan], str]:
+    """Evaluate certification, license, or clearance requirement."""
     nt = norm_text(req_text)
 
     if re.search(r"\b(?:медицинск\w*\s+книжк\w*|санитарн\w*\s+книжк\w*|лмк|санитарн\w*\s+минимум|санминимум)\b", nt):
@@ -1003,9 +1410,22 @@ def handle_certification(req_text: str, profile: ResumeProfile) -> tuple[int, li
     doc_stop = {
         stem_word(w)
         for w in (
-            "сертификат", "аккредитация", "свидетельство", "удостоверение", "допуск", "аттестация",
-            "лицензия", "специалист", "квалификационный", "квалификация", "документ", "подтверждающий",
-            "первичная", "периодическая", "одна", "одной",
+            "сертификат",
+            "аккредитация",
+            "свидетельство",
+            "удостоверение",
+            "допуск",
+            "аттестация",
+            "лицензия",
+            "специалист",
+            "квалификационный",
+            "квалификация",
+            "документ",
+            "подтверждающий",
+            "первичная",
+            "периодическая",
+            "одна",
+            "одной",
         )
     }
     topic_stems = {s for s in q_ks if s not in doc_stop}
@@ -1040,6 +1460,7 @@ def handle_certification(req_text: str, profile: ResumeProfile) -> tuple[int, li
 
 
 def handle_education(req_text: str, profile: ResumeProfile) -> tuple[int, list[ResumeSpan], str]:
+    """Evaluate education level and specialty requirement."""
     nt = norm_text(req_text)
     allows_or_spo = bool(re.search(r"высш\w*[^.\n]{0,25}\bили\s+средн\w*", nt))
     req_postgrad = bool(re.search(r"\b(?:ординатур\w*|интернатур\w*)\b", nt))
@@ -1082,12 +1503,39 @@ def handle_education(req_text: str, profile: ResumeProfile) -> tuple[int, list[R
     edu_stop = {
         stem_word(w)
         for w in (
-            "образование", "высшее", "среднее", "профессиональное", "специальное", "техническое",
-            "медицинское", "юридическое", "экономическое", "педагогическое", "дополнительное",
-            "специалитет", "бакалавриат", "магистратура", "ординатура", "интернатура",
-            "программа", "программы", "подготовка", "переподготовка", "повышение", "квалификация",
-            "квалифицированный", "квалифицированных", "служащий", "служащих", "звено", "звена",
-            "вид", "деятельность", "профиль", "дпо", "курс",
+            "образование",
+            "высшее",
+            "среднее",
+            "профессиональное",
+            "специальное",
+            "техническое",
+            "медицинское",
+            "юридическое",
+            "экономическое",
+            "педагогическое",
+            "дополнительное",
+            "специалитет",
+            "бакалавриат",
+            "магистратура",
+            "ординатура",
+            "интернатура",
+            "программа",
+            "программы",
+            "подготовка",
+            "переподготовка",
+            "повышение",
+            "квалификация",
+            "квалифицированный",
+            "квалифицированных",
+            "служащий",
+            "служащих",
+            "звено",
+            "звена",
+            "вид",
+            "деятельность",
+            "профиль",
+            "дпо",
+            "курс",
         )
     }
     narrow_stems = {s for s in q_ks if s not in edu_stop}
@@ -1144,9 +1592,8 @@ def handle_education(req_text: str, profile: ResumeProfile) -> tuple[int, list[R
             if all(matched_groups):
                 cls = 1 if (req_dpo and not profile.has_dpo) else 0
                 return cls, [best_entry.span], "EDU_QUOTED_ALL_MET"
-            if any(matched_groups) or (req_domains and (req_domains & all_edu_domains)):
-                if matched_groups[-1]:
-                    return 1, [best_entry.span], "EDU_QUOTED_PARTIAL_MET"
+            if (any(matched_groups) or (req_domains and (req_domains & all_edu_domains))) and matched_groups[-1]:
+                return 1, [best_entry.span], "EDU_QUOTED_PARTIAL_MET"
             return 2, [], "EDU_QUOTED_SPECIALTY_MISMATCH"
         if any(matched_groups):
             cls = 1 if (req_dpo and not profile.has_dpo) else 0
@@ -1175,6 +1622,7 @@ def handle_education(req_text: str, profile: ResumeProfile) -> tuple[int, list[R
 
 
 def handle_experience(req_text: str, profile: ResumeProfile) -> tuple[int, list[ResumeSpan], str]:
+    """Evaluate work experience duration and domain requirement."""
     req_months, no_exp_ok = parse_required_months(req_text)
     if no_exp_ok:
         spans = [e.span for e in profile.exp_entries[:1]] or profile.spans[:1]
@@ -1184,9 +1632,29 @@ def handle_experience(req_text: str, profile: ResumeProfile) -> tuple[int, list[
     exp_stop = {
         stem_word(w)
         for w in (
-            "опыт", "стаж", "работа", "практический", "профессиональный", "аналогичный",
-            "должность", "специальность", "профессия", "направление", "профиль",
-            "не", "менее", "более", "свыше", "год", "лет", "месяц", "один", "два", "три", "пять", "шесть",
+            "опыт",
+            "стаж",
+            "работа",
+            "практический",
+            "профессиональный",
+            "аналогичный",
+            "должность",
+            "специальность",
+            "профессия",
+            "направление",
+            "профиль",
+            "не",
+            "менее",
+            "более",
+            "свыше",
+            "год",
+            "лет",
+            "месяц",
+            "один",
+            "два",
+            "три",
+            "пять",
+            "шесть",
         )
     }
     domain_stems = {s for s in q_ks if s not in exp_stop and not any(ch.isdigit() for ch in s)}
@@ -1197,13 +1665,17 @@ def handle_experience(req_text: str, profile: ResumeProfile) -> tuple[int, list[
         matching_lines = [
             sp
             for sp in profile.spans
-            if not sp.is_wish and sp.section in ("HEADER", "EXPERIENCE", "TASK_EXAMPLE") and (sp.stem_set & domain_stems)
+            if (
+                not sp.is_wish
+                and sp.section in ("HEADER", "EXPERIENCE", "TASK_EXAMPLE")
+                and (sp.stem_set & domain_stems)
+            )
         ]
 
         if not matching_work and not matching_prac and not matching_lines:
             return 2, [], "EXP_DOMAIN_ABSENT"
 
-        matched_union = set()
+        matched_union: set[str] = set()
         for e in matching_work + matching_prac:
             matched_union.update(e.context_stems & domain_stems)
         for sp in matching_lines:
@@ -1251,6 +1723,7 @@ def handle_hard_skill(
     windows: Sequence[tuple[int, int]],
     params: Mapping[str, float],
 ) -> tuple[int, list[ResumeSpan], str]:
+    """Evaluate hard skill requirement with lexical and cosine confirmation."""
     _, q_ks = key_tokens_and_stems(req_text)
     q_stems = list(dict.fromkeys(q_ks))
     if not q_stems:
@@ -1324,6 +1797,7 @@ def handle_soft_skill(
     windows: Sequence[tuple[int, int]],
     params: Mapping[str, float],
 ) -> tuple[int, list[ResumeSpan], str]:
+    """Evaluate soft skill requirement conservatively."""
     nt = norm_text(req_text)
     _, q_ks = key_tokens_and_stems(req_text)
     q_set = set(q_ks)
@@ -1374,6 +1848,7 @@ class GateModel:
     EXPECTED_MODEL_SHA256 = "b7e645d6c1bcf6e16239f8ec708576ad3260d3e15fe04e0d1e529639ad67269e"
 
     def __init__(self, joblib_path: Path, spec_path: Path, locked_threshold: float) -> None:
+        """Load and verify frozen Gate LR model."""
         raw = joblib_path.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         if digest != self.EXPECTED_MODEL_SHA256:
@@ -1393,7 +1868,7 @@ class GateModel:
             )
         }
 
-        class CheckedUnpickler(NumpyUnpickler):
+        class CheckedUnpickler(NumpyUnpickler):  # type: ignore[misc]
             def find_class(self, mod: str, name: str) -> Any:
                 return allow[mod, name]
 
@@ -1431,7 +1906,7 @@ class GateModel:
 class LR3Scorer:
     """Exact frozen Stage B PairFeatures (17 features in locked order) + StandardScaler + LR3 weights."""
 
-    NAMES = [
+    NAMES: ClassVar[list[str]] = [
         "bm25",
         "query_overlap",
         "jaccard",
@@ -1447,6 +1922,7 @@ class LR3Scorer:
     ]
 
     def __init__(self, lr3_path: Path, pair_features_path: Path) -> None:
+        """Load LR3 weights and pair feature normalization statistics."""
         pf = json.loads(pair_features_path.read_text(encoding="utf-8"))
         if pf.get("names") != self.NAMES:
             raise ValueError("Порядок признаков pair_features.json не совпадает со спецификацией LR3")
@@ -1473,6 +1949,7 @@ class LR3Scorer:
         return res
 
     def lexical_one(self, q: str, d: str, req_type: str) -> list[float]:
+        """Compute 16 lexical and requirement-type features for a (req, chunk) pair."""
         typ = canonical_req_type(req_type)
         if typ not in TYPES:
             raise ValueError(f"Неизвестный тип требования для LR3: {req_type}")
@@ -1509,7 +1986,7 @@ class LR3Scorer:
         """Compute 17 features and return (N, 3) softmax probabilities [COVERED, PARTIALLY_COVERED, NOT_COVERED]."""
         if not triples_with_cos:
             return np.empty((0, 3), dtype=np.float64)
-        rows = [self.lexical_one(q, d, t) + [float(np.clip(cos, -1.0, 1.0))] for q, d, t, cos in triples_with_cos]
+        rows = [[*self.lexical_one(q, d, t), float(np.clip(cos, -1.0, 1.0))] for q, d, t, cos in triples_with_cos]
         x = np.asarray(rows, dtype=np.float32).reshape(-1, len(self.NAMES))
         if not np.isfinite(x).all():
             raise ValueError("Некорректные значения признаков LR3")
@@ -1517,7 +1994,7 @@ class LR3Scorer:
         proba = softmax(scaled @ self.w.T + self.b, axis=1)
         if proba.shape != (len(triples_with_cos), 3) or not np.isfinite(proba).all():
             raise ValueError("LR3 вернул некорректные вероятности")
-        return proba
+        return np.asarray(proba, dtype=np.float64)
 
 
 @dataclass(slots=True)
@@ -1537,6 +2014,7 @@ class E4CoverageEngine:
     """Production E4 coverage engine verified against manifest.json and locked_params.json."""
 
     def __init__(self, path: str, manifest_path: str) -> None:
+        """Load and verify all E4 artifacts against manifest.json and locked_params.json."""
         root = Path(path)
         manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))["models"]
         if ARTIFACT_KEY not in manifest:
@@ -1571,7 +2049,9 @@ class E4CoverageEngine:
         if abs(float(cand_lock["winner"]["threshold"]) - CANDIDATE_COSINE_THRESHOLD) > 1e-12:
             raise ValueError("Порог Candidate Retrieval не совпадает с candidate_lock.json")
 
-        self.gate = GateModel(root / "gate_lr.joblib", root / "gate_inference_spec.json", float(locked["gate_threshold"]))
+        self.gate = GateModel(
+            root / "gate_lr.joblib", root / "gate_inference_spec.json", float(locked["gate_threshold"])
+        )
         self.lr3 = LR3Scorer(root / "LR3.json", root / "pair_features.json")
         self.rule_params: dict[str, float] = {k: float(v) for k, v in locked["e3_typed"].items()}
         self.candidate_threshold = float(cand_lock["winner"]["threshold"])

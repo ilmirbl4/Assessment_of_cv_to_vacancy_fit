@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import zipfile
 from collections import defaultdict
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -53,7 +52,9 @@ def _tok_len(tok: Tokenizer, text: str) -> int:
     return len(tok.encode(text, add_special_tokens=False).ids)
 
 
-def _single_window_hits(text: str, cos: float = 0.85) -> tuple[list[tuple[int, float, float, float]], list[tuple[int, int]]]:
+def _single_window_hits(
+    text: str, cos: float = 0.85
+) -> tuple[list[tuple[int, float, float, float]], list[tuple[int, int]]]:
     return [(0, cos, 2.5, 1.0 / 61.0)], [(0, len(text))]
 
 
@@ -63,7 +64,7 @@ def test_locked_retrieval_and_e4_parameters(e4_engine: E4CoverageEngine) -> None
     assert CHUNK_WIDTH == 64
     assert CHUNK_OVERLAP == 16
     assert CHUNK_LIMIT == 5
-    assert CANDIDATE_COSINE_THRESHOLD == pytest.approx(0.7325733304023743, abs=1e-15)
+    assert pytest.approx(0.7325733304023743, abs=1e-15) == CANDIDATE_COSINE_THRESHOLD
     assert e4_engine.gate.threshold == pytest.approx(0.450755143029518, abs=1e-15)
     assert len(e4_engine.lr3.NAMES) == 17
 
@@ -72,7 +73,9 @@ def test_locked_retrieval_and_e4_parameters(e4_engine: E4CoverageEngine) -> None
 def test_all_seven_specialized_handlers(e4_engine: E4CoverageEngine, user2_tok: Tokenizer) -> None:
     """Check 1: verify each of the 7 specialized handlers (QUALIFICATION, LANGUAGE, EDUCATION,
     CERTIFICATION, EXPERIENCE, HARD_SKILL, SOFT_SKILL) and explicit ABSTAIN semantics."""
-    cnt = lambda s: _tok_len(user2_tok, s)
+
+    def cnt(s: str) -> int:
+        return _tok_len(user2_tok, s)
 
     # 1. QUALIFICATION (triggered via rank/разряд)
     res_qual = "Опыт работы: слесарь механосборочных работ 5 разряда на машиностроительном заводе."
@@ -127,9 +130,13 @@ def test_all_seven_specialized_handlers(e4_engine: E4CoverageEngine, user2_tok: 
         "Водительское удостоверение категории B", "CERTIFICATE", prof_cert, hits, wins
     )
     assert (cls, h_name) == (0, "CERTIFICATION") and "категории B" in spans[0].text
-    cls_d, _, _, _ = e4_engine.evaluate_rule("Водительское удостоверение категории D", "CERTIFICATE", prof_cert, hits, wins)
+    cls_d, _, _, _ = e4_engine.evaluate_rule(
+        "Водительское удостоверение категории D", "CERTIFICATE", prof_cert, hits, wins
+    )
     assert cls_d == 2
-    cls_el_p, _, _, _ = e4_engine.evaluate_rule("5 группа по электробезопасности", "CERTIFICATION", prof_cert, hits, wins)
+    cls_el_p, _, _, _ = e4_engine.evaluate_rule(
+        "5 группа по электробезопасности", "CERTIFICATION", prof_cert, hits, wins
+    )
     assert cls_el_p == 1
 
     # 5. EXPERIENCE (multi-period summation + domain alignment)
@@ -159,10 +166,10 @@ def test_all_seven_specialized_handlers(e4_engine: E4CoverageEngine, user2_tok: 
         "Знание программ AutoCAD, ArchiCAD, Revit", "HARD_SKILL", prof_hs, hits_hi, wins_hs
     )
     assert cls_multi == 1  # 1 of 2 tools present -> PARTIALLY_COVERED
-    cls_abs, _, _, reason = e4_engine.evaluate_rule("Знание Kubernetes", "HARD_SKILL", prof_hs, hits_hi, wins_hs)
+    cls_abs, _, _, _reason = e4_engine.evaluate_rule("Знание Kubernetes", "HARD_SKILL", prof_hs, hits_hi, wins_hs)
     assert cls_abs == ABSTAIN  # Absence of mention is NOT treated as direct rule proof of absence!
 
-    # 7. SOFT_SKILL (conservative: abstains on generic trait without direct evidence; covered on explicit textual evidence)
+    # 7. SOFT_SKILL (conservative: abstains on generic trait without direct evidence; covered on explicit evidence)
     res_ss_no = "Инженер-конструктор. Проектирование узлов и агрегатов в САПР."
     prof_ss_no = build_resume_profile("r_ss_no", res_ss_no, cnt)
     hits_no, wins_no = _single_window_hits(res_ss_no, cos=0.72)
@@ -304,7 +311,7 @@ def test_exact_stage_b_plus_parity_on_full300(e4_engine: E4CoverageEngine, user2
     vecs: dict[str, np.ndarray] = {}
     for npz_file in sorted(b_dir.glob("vec_*.npz")):
         with np.load(npz_file, allow_pickle=False) as z:
-            vecs.update(zip(z["keys"], z["vectors"]))
+            vecs.update(zip(z["keys"], z["vectors"], strict=False))
 
     def vget(role: str, text: str) -> list[float]:
         import hashlib
@@ -321,7 +328,9 @@ def test_exact_stage_b_plus_parity_on_full300(e4_engine: E4CoverageEngine, user2
         by_resume[row["resume_id"]].append((idx, row))
 
     matcher = RequirementMatcher(e4_engine, MatcherConfig(phrases_per_requirement=5), Encoder())
-    tok_fn = lambda s: _tok_len(user2_tok, s)
+
+    def tok_fn(s: str) -> int:
+        return _tok_len(user2_tok, s)
 
     label_map = {
         RequirementStatus.COVERED: "COVERED",
@@ -441,10 +450,7 @@ def test_e4_db_roundtrip_cache_isolation_and_candidate_filtering(make_stand, tmp
             1,
             requirement={"experience": 0},
             requirements=(
-                "Английский язык B1; "
-                "Высшее образование по направлению радиотехника; "
-                "Немецкий язык C1; "
-                "разряд 4 6"
+                "Английский язык B1; Высшее образование по направлению радиотехника; Немецкий язык C1; разряд 4 6"
             ),
         ),
         vacancy(2, requirement={"experience": 0}, requirements="Английский язык B1"),
@@ -547,7 +553,9 @@ def test_e4_db_roundtrip_cache_isolation_and_candidate_filtering(make_stand, tmp
                     strict=True,
                 ):
                     await conn.execute(
-                        """INSERT INTO vacancy_embedding(vacancy_id,model_id,dim,embedding,content_hash,embedding_input_hash)
+                        """INSERT INTO vacancy_embedding(
+                            vacancy_id,model_id,dim,embedding,content_hash,embedding_input_hash
+                        )
                         VALUES($1,$2,768,$3::text::halfvec,$4,$5)""",
                         row["id"],
                         m_id,

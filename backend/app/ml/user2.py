@@ -53,7 +53,7 @@ class User2Encoder:
         self._torch = torch
         self._batch_size = batch_size
         torch.set_num_threads(threads)
-        self.model = SentenceTransformer(
+        self.model = SentenceTransformer(  # type: ignore[call-arg]
             path,
             device="cpu",
             trust_remote_code=False,

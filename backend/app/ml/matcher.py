@@ -187,19 +187,21 @@ class RequirementMatcher:
         vectors = dict(prepared_vectors or {})
 
         # 1. Resolve Gate LR decisions for all scorable requirements
-        scorable_texts = [
-            r.text for _, reqs in vacancies for r in reqs if r.should_score
-        ]
+        scorable_texts = [r.text for _, reqs in vacancies for r in reqs if r.should_score]
         resolved_gate: dict[str, tuple[float, bool]] = dict(gate_decisions or {})
         missing_gate = [t for t in dict.fromkeys(scorable_texts) if t not in resolved_gate]
         if missing_gate:
             resolved_gate.update(scorer.gate.score_many(missing_gate))
 
         # Only assessable requirements need query vectors and chunk retrieval
-        if phrases and precomputed_ranks is None and any(
-            r.should_score and resolved_gate[r.text][1] and r.text not in vectors
-            for _, reqs in vacancies
-            for r in reqs
+        if (
+            phrases
+            and precomputed_ranks is None
+            and any(
+                r.should_score and resolved_gate[r.text][1] and r.text not in vectors
+                for _, reqs in vacancies
+                for r in reqs
+            )
         ):
             raise RuntimeError("Не подготовлены векторы требований вакансий")
 
@@ -280,45 +282,51 @@ class RequirementMatcher:
                 row_idx = flat_cursor
                 flat_cursor += 1
                 if not req.should_score:
-                    pending_verdicts.append({
-                        "kind": "DIRECT",
-                        "status": RequirementStatus.NOT_ASSESSABLE,
-                        "quote": None,
-                        "spans": (),
-                        "ord": None,
-                        "confidence": None,
-                        "source": "MODALITY_OR_REVIEW",
-                        "reason": "NOT_SCORABLE",
-                    })
+                    pending_verdicts.append(
+                        {
+                            "kind": "DIRECT",
+                            "status": RequirementStatus.NOT_ASSESSABLE,
+                            "quote": None,
+                            "spans": (),
+                            "ord": None,
+                            "confidence": None,
+                            "source": "MODALITY_OR_REVIEW",
+                            "reason": "NOT_SCORABLE",
+                        }
+                    )
                     continue
 
                 p_na, is_assessable = resolved_gate[req.text]
                 if not is_assessable:
                     stats.gate_na_reqs += 1
-                    pending_verdicts.append({
-                        "kind": "DIRECT",
-                        "status": RequirementStatus.NOT_ASSESSABLE,
-                        "quote": None,
-                        "spans": (),
-                        "ord": None,
-                        "confidence": p_na,
-                        "source": "GATE",
-                        "reason": "GATE_NA",
-                    })
+                    pending_verdicts.append(
+                        {
+                            "kind": "DIRECT",
+                            "status": RequirementStatus.NOT_ASSESSABLE,
+                            "quote": None,
+                            "spans": (),
+                            "ord": None,
+                            "confidence": p_na,
+                            "source": "GATE",
+                            "reason": "GATE_NA",
+                        }
+                    )
                     continue
 
                 hits = get_hits(row_idx, req.text)
                 if not hits:
-                    pending_verdicts.append({
-                        "kind": "DIRECT",
-                        "status": RequirementStatus.NOT_COVERED,
-                        "quote": None,
-                        "spans": (),
-                        "ord": None,
-                        "confidence": None,
-                        "source": "NO_EVIDENCE",
-                        "reason": "NO_RETRIEVED_EVIDENCE",
-                    })
+                    pending_verdicts.append(
+                        {
+                            "kind": "DIRECT",
+                            "status": RequirementStatus.NOT_COVERED,
+                            "quote": None,
+                            "spans": (),
+                            "ord": None,
+                            "confidence": None,
+                            "source": "NO_EVIDENCE",
+                            "reason": "NO_RETRIEVED_EVIDENCE",
+                        }
+                    )
                     continue
 
                 cls, q_spans, handler_name, reason = scorer.evaluate_rule(
@@ -337,16 +345,18 @@ class RequirementMatcher:
                         q_txt = None
                         q_coords = ()
                         best_ord = None
-                    pending_verdicts.append({
-                        "kind": "DIRECT",
-                        "status": st,
-                        "quote": q_txt,
-                        "spans": q_coords,
-                        "ord": best_ord,
-                        "confidence": None,
-                        "source": "TYPED_RULE",
-                        "reason": f"{handler_name}:{reason}",
-                    })
+                    pending_verdicts.append(
+                        {
+                            "kind": "DIRECT",
+                            "status": st,
+                            "quote": q_txt,
+                            "spans": q_coords,
+                            "ord": best_ord,
+                            "confidence": None,
+                            "source": "TYPED_RULE",
+                            "reason": f"{handler_name}:{reason}",
+                        }
+                    )
                 else:
                     stats.lr3_fallback_reqs += 1
                     c_typ = canonical_req_type(req.type.value)
@@ -360,11 +370,13 @@ class RequirementMatcher:
                             unique_triples[key] = t_idx
                             triples_with_cos.append((req.text, chunk_txt, c_typ, float(cos)))
                         refs.append((j, t_idx))
-                    pending_verdicts.append({
-                        "kind": "LR3",
-                        "refs": refs,
-                        "abstain_from": f"{handler_name}:{reason}",
-                    })
+                    pending_verdicts.append(
+                        {
+                            "kind": "LR3",
+                            "refs": refs,
+                            "abstain_from": f"{handler_name}:{reason}",
+                        }
+                    )
 
         stats.rules_s = time.perf_counter() - t_rules
 

@@ -20,7 +20,7 @@ plugins = ["pydantic.mypy"]
 files = ["app"]
 
 [[tool.mypy.overrides]]
-module = ["sklearn", "sklearn.*", "scipy", "scipy.*", "docx", "docx.*", "pypdf", "pypdf.*", "sentence_transformers", "sentence_transformers.*", "torch", "razdel", "asyncpg", "asyncpg.*"]
+module = ["sklearn", "sklearn.*", "scipy", "scipy.*", "joblib", "joblib.*", "docx", "docx.*", "pypdf", "pypdf.*", "sentence_transformers", "sentence_transformers.*", "torch", "razdel", "asyncpg", "asyncpg.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

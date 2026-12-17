@@ -5,7 +5,6 @@ from threading import Event
 
 import pytest
 
-from app.db.migrate import MIGRATIONS_DIR
 from app.services.security import PasswordService
 from tests.conftest import API, create_seeker, eventually, login, register_payload, upload_ready
 from tests.data import ADMIN, EMAIL, EN_TEXT, KAZAN, LIMIT, MOSCOW, NOW, PASSWORD, RU_TEXT, docx, pdf

@@ -188,9 +188,7 @@ class VacancyRepository(Protocol):
         """Читает кешированные решения Gate LR (p_na, is_assessable) по версии и текстам."""
         ...
 
-    async def save_gate_decisions(
-        self, gate_version: str, decisions: Mapping[str, tuple[float, bool]]
-    ) -> None:
+    async def save_gate_decisions(self, gate_version: str, decisions: Mapping[str, tuple[float, bool]]) -> None:
         """Сохраняет решения Gate LR (p_na, is_assessable) в версионированный кеш."""
         ...
 
