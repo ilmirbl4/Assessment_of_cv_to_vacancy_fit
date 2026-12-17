@@ -37,12 +37,18 @@ from tests.data import vacancy
 
 @pytest.fixture(scope="module")
 def e4_engine() -> E4CoverageEngine:
-    return E4CoverageEngine(str(ROOT / "models/e4-coverage"), str(ROOT / "models/manifest.json"))
+    model_dir = ROOT / "models/e4-coverage"
+    if not (model_dir / "gate_lr.joblib").is_file():
+        pytest.skip("Отсутствуют локальные артефакты models/e4-coverage")
+    return E4CoverageEngine(str(model_dir), str(ROOT / "models/manifest.json"))
 
 
 @pytest.fixture(scope="module")
 def user2_tok() -> Tokenizer:
-    tok = Tokenizer.from_file(str(ROOT / "models/user2-base/tokenizer.json"))
+    tok_path = ROOT / "models/user2-base/tokenizer.json"
+    if not tok_path.is_file():
+        pytest.skip("Отсутствует локальный токенизатор models/user2-base/tokenizer.json")
+    tok = Tokenizer.from_file(str(tok_path))
     tok.no_truncation()
     tok.no_padding()
     return tok
