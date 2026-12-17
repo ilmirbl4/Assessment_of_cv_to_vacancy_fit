@@ -1,6 +1,0 @@
-services:
-  backend:
-    environment:
-      COLLECTOR_SOURCE: api
-      COLLECTOR_ENABLED: "false"
-      COLLECTOR_BOOTSTRAP_API: "false"

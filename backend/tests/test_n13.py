@@ -17,7 +17,7 @@ from app.collector.ingest import base_vacancy
 from app.collector.normalizer import InvalidVacancyError, normalize
 from app.container import build_container
 from app.db.database import Database
-from app.db.migrate import MIGRATIONS_DIR, migrate
+from app.db.migrate import migrate
 from app.domain.models import Modality, RequirementType
 from app.domain.ner_input import NerInput, make_text
 from app.ml.factory import MlComponents, model_specs
@@ -356,12 +356,8 @@ def test_old_migration_resumable_backfill_and_activation(database):
 
         con = await asyncpg.connect(dsn)
         try:
-            await con.execute(
-                "CREATE TABLE schema_migration(version text PRIMARY KEY, applied_at timestamptz DEFAULT now())"
-            )
-            for path in sorted(MIGRATIONS_DIR.glob("000[1-3]_*.sql")):
-                await con.execute(path.read_text())
-                await con.execute("INSERT INTO schema_migration(version) VALUES($1)", path.stem)
+            assert await migrate(con) == ["0001_initial"]
+            assert await migrate(con) == []
             await con.execute(
                 "INSERT INTO ml_model(kind,name,version,artifact_uri,status) "
                 "VALUES('ner','frida','old','fixture','active')"
@@ -393,14 +389,6 @@ def test_old_migration_resumable_backfill_and_activation(database):
                     'synthetic-scorer-v1','fixture','active')"""
             )
             await con.execute("UPDATE pipeline_state SET pipeline_id='prior',initial_complete=true")
-            assert await migrate(con) == [
-                "0004_gliner_n13",
-                "0005_requirement_review",
-                "0006_candidate_retrieval",
-                "0007_frida_coverage",
-                "0008_e4_coverage",
-            ]
-            assert await migrate(con) == []
         finally:
             await con.close()
         db = Database(dsn, 1, 6)

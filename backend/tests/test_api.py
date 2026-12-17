@@ -361,35 +361,6 @@ def test_filter_decisions(ready, filters, excluded):
     assert [card["id"] for card in page["items"]] == expected[:10]
 
 
-def test_filters_recover_legacy_import(ready):
-    ready.sql(
-        """UPDATE vacancy SET employment_code='Полная занятость',
-           schedule_code='Полный рабочий день', experience_code=NULL, experience_years=NULL,
-           raw_payload=jsonb_set(raw_payload, '{requirement,experience}', '"от 0"')
-           WHERE source_id='v001'""",
-        method="execute",
-    )
-    ready.sql(
-        """UPDATE vacancy SET experience_code=NULL WHERE source_id='v002'""",
-        method="execute",
-    )
-    migration = (MIGRATIONS_DIR / "0003_normalize_vacancy_filters.sql").read_text(encoding="utf-8")
-    ready.sql(migration, method="execute")
-    assert ready.sql(migration, method="execute") == "UPDATE 0"
-
-    filters = {
-        "region_code": KAZAN,
-        "employment_type": "full",
-        "schedule": "fullDay",
-        "experience": "noExperience",
-    }
-    response = ready.client.post(MATCH, json={"filters": filters})
-    assert response.status_code == 201
-    assert [card["id"] for card in response.json()["items"]] == ["v001"]
-    assert ready.sql("SELECT experience_years FROM vacancy WHERE source_id='v001'") == 0
-    assert ready.sql("SELECT experience_code FROM vacancy WHERE source_id='v002'") == "between1And3"
-
-
 @pytest.mark.parametrize(
     ("field", "value"),
     [

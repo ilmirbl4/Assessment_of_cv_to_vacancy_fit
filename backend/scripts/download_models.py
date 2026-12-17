@@ -24,16 +24,10 @@ def main():
     parser.add_argument(
         "--refresh-manifest", action="store_true", help="Explicitly register an intentionally replaced export"
     )
-    parser.add_argument("--legacy-frida", action="store_true", help="Also verify archived Frida for rollback")
-    parser.add_argument("--legacy-encoder", action="store_true", help="Also verify USER-bge-m3 for rollback")
     args = parser.parse_args()
     manifest_path = ROOT / "models/manifest.json"
     manifest = json.loads(manifest_path.read_text())
     for name, entry in manifest["models"].items():
-        if name == "rubert-mini-frida-ner" and not args.legacy_frida:
-            continue
-        if name == "USER-bge-m3" and not args.legacy_encoder:
-            continue
         folder = ROOT / "models" / name
         if args.refresh_manifest:
             if name == "user2-base":

@@ -41,7 +41,6 @@ class Settings(BaseSettings):
     reset_token_ttl_minutes: int = 60
     login_max_failures: int = 10
     storage_backend: Literal["postgres"] = "postgres"
-    db_mode: Literal["managed", "external"] = "managed"
     postgres_host: str = "db"
     postgres_port: int = 5432
     postgres_db: str = "vacancies"
@@ -140,8 +139,6 @@ class Settings(BaseSettings):
             raise ValueError("Нужно 0 <= ML_PARTIAL_THRESHOLD < ML_COVERED_THRESHOLD <= 1")
         if self.db_pool_max < self.db_pool_min:
             raise ValueError("DB_POOL_MAX меньше DB_POOL_MIN")
-        if self.db_mode == "managed" and self.postgres_host != "db":
-            raise ValueError("DB_MODE=managed требует POSTGRES_HOST=db")
         if self.collector_incremental_interval_min <= 0:
             raise ValueError("Интервал сбора должен быть положительным")
         if self.app_env == "production":

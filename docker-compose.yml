@@ -1,8 +1,24 @@
 services:
+  db:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector@sha256:131dcf7ff6a900545df8e7e092c270aa8c6db2f2c818e408cb45ec21316b74e6}
+    restart: unless-stopped
+    env_file: deploy/db.env
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: &logging
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
   backend:
     build: ./backend
     restart: unless-stopped
     init: true
+    depends_on:
+      db: {condition: service_healthy}
     env_file:
       - deploy/db.env
       - backend/.env
@@ -12,8 +28,6 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-dev}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
-    extra_hosts:
-      - host.docker.internal:host-gateway
     volumes:
       - ${MODELS_DIR:-./models}:/models:ro
       - ${DATA_DIR:-./data}/reference:/data/reference:ro
@@ -22,9 +36,7 @@ services:
       - runtime:/runtime
     stop_grace_period: 120s
     mem_limit: 6g
-    logging: &logging
-      driver: json-file
-      options: {max-size: "10m", max-file: "3"}
+    logging: *logging
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"]
       interval: 10s
@@ -38,4 +50,5 @@ services:
     depends_on:
       backend: {condition: service_healthy}
 volumes:
+  postgres:
   runtime:

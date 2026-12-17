@@ -14,9 +14,9 @@
 | `frontend/` | React-клиент, nginx и проксирование `/api` |
 | `models/` | локальные веса трёх моделей и `manifest.json` |
 | `data/reference/` | неизменяемый эталон 20 000 вакансий и manifest |
-| `data/demo/` | демонстрационные JSON, резюме и ручной набор пар кросс-энкодера |
+| `data/demo/` | демонстрационные JSON (`initial.json`, `incremental-shift.json`) |
 | `ml/`, `collector/`, `monitoring/`, `deploy/` | настройки подсистем, Compose-overlays, backup/restore |
-| `docs/` | ТЗ, руководство запуска, отчёт реализации, ограничения моделей |
+| `docs/` | ТЗ и инструкция по N13 |
 
 ## Сценарии запуска
 
@@ -67,13 +67,13 @@
 `"matching_ready": true`. Пока идёт первичная подготовка, ответ показывает фазу и прогресс.
 Если запуск прервался, посмотрите поле `error` и журнал backend.
 
-### 1. Локально с новой БД в контейнере
+### 1. Локально с БД в контейнере
 
 1. Откройте `nano .env` и задайте параметры локального запуска.
 
    ```dotenv
    COMPOSE_PROJECT_NAME=cvfit
-   COMPOSE_FILE=docker-compose.yml:deploy/compose.db.yml:deploy/compose.local.yml
+   COMPOSE_FILE=docker-compose.yml:deploy/compose.local.yml
    APP_ENV=dev
    PUBLIC_BASE_URL=http://127.0.0.1:8080
    FRONTEND_PORT=8080
@@ -84,7 +84,6 @@
    этого тома. При повторном запуске PostgreSQL берёт их из сохранённой базы.
 
    ```dotenv
-   DB_MODE=managed
    POSTGRES_HOST=db
    POSTGRES_PORT=5432
    POSTGRES_DB=vacancies
@@ -121,142 +120,7 @@
      -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM public.vacancy;"'
    ```
 
-### 2. Локально с существующей БД по TCP
-
-1. Откройте `nano .env` и выберите Compose-файлы для внешней БД.
-
-   ```dotenv
-   COMPOSE_PROJECT_NAME=cvfit-external
-   COMPOSE_FILE=docker-compose.yml:deploy/compose.local.yml
-   APP_ENV=dev
-   PUBLIC_BASE_URL=http://127.0.0.1:8080
-   FRONTEND_PORT=8080
-   ```
-
-2. Откройте `nano deploy/db.env` и укажите фактические реквизиты существующей БД.
-   `host.docker.internal` используется для PostgreSQL на машине с Docker. Для отдельного
-   сервера укажите его DNS-имя или IP-адрес в `POSTGRES_HOST`. Пример предполагает,
-   что база называется `vacancies`, а роль приложения — `vacancies_app`.
-
-   ```dotenv
-   DB_MODE=external
-   POSTGRES_HOST=host.docker.internal
-   POSTGRES_PORT=5432
-   POSTGRES_DB=vacancies
-   POSTGRES_USER=vacancies_app
-   POSTGRES_PASSWORD=
-   DB_AUTO_MIGRATE=true
-   ```
-
-   Укажите пароль роли в `POSTGRES_PASSWORD`. Для работы приложения нужны права на чтение
-   и запись его таблиц. При `DB_AUTO_MIGRATE=true` роль должна также иметь права на создание
-   и изменение объектов схемы приложения, а в целевой базе должно быть доступно расширение
-   `vector` (pgvector). Сделайте резервную копию существующей БД перед первым запуском.
-   Например, на хосте PostgreSQL, если администратор БД входит через локальный сокет.
-
-   ```bash
-   umask 077
-   sudo -u postgres pg_dump -Fc -d vacancies > "vacancies-before-cvfit-$(date +%Y%m%d-%H%M%S).dump"
-   ```
-
-   Если pgvector установлен на сервере, но расширение ещё не создано в целевой БД,
-   добавьте его от имени администратора БД.
-
-   ```bash
-   sudo -u postgres psql -X -d vacancies -v ON_ERROR_STOP=1 \
-     -c 'CREATE EXTENSION IF NOT EXISTS vector;'
-   ```
-
-3. В `backend/.env` задайте `COOKIE_SECURE=false` и проверьте следующие параметры
-   в `collector/.env`. Backend использует вакансии существующей БД, если в ней
-   подтверждён успешный импорт. В пустую БД он загрузит демонстрационный файл.
-
-   ```dotenv
-   COLLECTOR_SOURCE=json
-   COLLECTOR_ENABLED=true
-   INITIAL_VACANCIES_PATH=/data/demo/initial.json
-   INCREMENTAL_VACANCIES_DIR=/data/input/incremental
-   ```
-4. Соберите backend и проверьте, по какому адресу контейнер видит хост PostgreSQL.
-
-   ```bash
-   docker compose config --quiet
-   docker compose build backend
-   docker compose run --rm --no-deps -T backend python -c \
-     'import os, socket; print(socket.gethostbyname(os.environ["POSTGRES_HOST"]))'
-   ```
-
-   Если PostgreSQL запущен на хосте Linux и слушает только `localhost`, добавьте в
-   `listen_addresses` адрес, который напечатала команда. Для правила доступа узнайте
-   IPv4-подсеть сети Compose. На Debian/Ubuntu пути к конфигурации можно получить так.
-
-   ```bash
-   docker network inspect cvfit-external_default --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}'
-   pg_lsclusters
-   sudo -u postgres psql -X -d postgres \
-     -c 'SHOW config_file;' -c 'SHOW hba_file;' -c 'SHOW listen_addresses;'
-   ```
-
-   Откройте показанные файлы через `sudoedit`. Например, если адрес хоста `172.17.0.1`,
-   а подсеть Compose `172.18.0.0/16`, установите в `postgresql.conf`
-   `listen_addresses = 'localhost,172.17.0.1'` и добавьте в `pg_hba.conf` правило
-   `host vacancies vacancies_app 172.18.0.0/16 scram-sha-256` перед общими правилами,
-   которые уже перехватывают это подключение. Подставьте свои адреса, базу и роль.
-   Если используется файрвол, разрешите TCP-доступ к порту PostgreSQL для этой подсети.
-   После изменения `listen_addresses` перезапустите свой кластер.
-
-   ```bash
-   sudo systemctl restart postgresql@16-main
-   ```
-
-   Здесь `16-main` — пример для кластера версии 16 с именем `main` из вывода
-   `pg_lsclusters`. Для удалённого PostgreSQL разрешите подключение со стороны Docker-хоста
-   в настройках PostgreSQL и сетевого доступа на сервере БД.
-
-   Если у выделенной роли приложения ещё нет пароля для TCP, администратор БД может
-   задать его через `sudo -u postgres psql -X -d postgres`. В консоли `psql` выполните
-   команды ниже, подставив имя роли. Затем внесите тот же пароль в `deploy/db.env`.
-
-   ```sql
-   SET password_encryption = 'scram-sha-256';
-   \password vacancies_app
-   \q
-   ```
-
-5. Проверьте TCP и пароль из сети Compose без запуска приложения. Команда использует
-   реквизиты из `deploy/db.env` и выводит адрес сервера, имя БД и число вакансий,
-   если таблица уже существует.
-
-   ```bash
-   docker compose run --rm --no-deps -T backend python - <<'PY'
-   import asyncio
-   import asyncpg
-   from app.config import Settings
-
-   async def main():
-       conn = await asyncpg.connect(Settings().database_url, timeout=5)
-       try:
-           row = await conn.fetchrow("SELECT current_database() AS db, inet_server_addr() AS server")
-           print(dict(row))
-           if await conn.fetchval("SELECT to_regclass('public.vacancy') IS NOT NULL"):
-               print("Вакансий:", await conn.fetchval("SELECT count(*) FROM public.vacancy"))
-       finally:
-           await conn.close()
-
-   asyncio.run(main())
-   PY
-   ```
-
-6. Запустите приложение и дождитесь готовности подбора.
-
-   ```bash
-   docker compose up -d --build
-   docker compose ps
-   curl -fsS http://127.0.0.1:8080/api/v1/status
-   docker compose logs --tail=100 backend
-   ```
-
-### 3. На сервере с контейнерной БД, HTTPS и резервными копиями
+### 2. На сервере с контейнерной БД, HTTPS и резервными копиями
 
 1. Направьте DNS-запись своего домена на сервер. Откройте входящий доступ к
    TCP-портам 80 и 443 для Caddy и убедитесь, что их не занимают другие сервисы.
@@ -264,14 +128,14 @@
 
    ```dotenv
    COMPOSE_PROJECT_NAME=cvfit-server
-   COMPOSE_FILE=docker-compose.yml:deploy/compose.db.yml:deploy/compose.server.yml
+   COMPOSE_FILE=docker-compose.yml:deploy/compose.server.yml
    APP_ENV=production
    PUBLIC_BASE_URL=https://cvfit.example.org
    DOMAIN=cvfit.example.org
    ACME_EMAIL=operator@example.org
    ```
 
-2. В `deploy/db.env` задайте `DB_MODE=managed`, `POSTGRES_HOST=db`, `POSTGRES_PORT=5432`,
+2. В `deploy/db.env` задайте `POSTGRES_HOST=db`, `POSTGRES_PORT=5432`,
    `POSTGRES_DB=vacancies`, `POSTGRES_USER=vacancies` и `DB_AUTO_MIGRATE=true`.
    На новом сервере оставьте сгенерированный `POSTGRES_PASSWORD`.
 3. В `backend/.env` оставьте рабочие настройки SMTP из общей подготовки и включите
@@ -325,7 +189,7 @@
 | Файл | Содержимое |
 |---|---|
 | `.env` | `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `APP_ENV`, `PUBLIC_BASE_URL`, порты, образы, `MODELS_DIR`, `DATA_DIR`, `DOMAIN`, `ACME_EMAIL` |
-| `deploy/db.env` | `DB_MODE`, реквизиты PostgreSQL, пул, миграции, HNSW |
+| `deploy/db.env` | реквизиты PostgreSQL, пул, миграции, HNSW |
 | `deploy/backup.env` | время, retention, каталог и часовой пояс backup |
 | `backend/.env` | SMTP, сессии/cookies, администратор, лимиты, таймауты резюме |
 | `ml/.env` | пути/размерности/окна/batch моделей, лимиты подбора и пороги покрытия |

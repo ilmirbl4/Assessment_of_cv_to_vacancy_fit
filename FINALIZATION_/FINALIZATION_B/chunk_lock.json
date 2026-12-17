@@ -1,8 +1,0 @@
-{
-  "mode": "w64",
-  "k": 5,
-  "threshold": null,
-  "model": "CatBoost3",
-  "insufficient_vs_long": true,
-  "gate": 0.450755143029518
-}

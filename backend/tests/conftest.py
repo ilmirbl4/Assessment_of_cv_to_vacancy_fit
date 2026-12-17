@@ -202,7 +202,6 @@ def make_stand(database, tmp_path, monkeypatch):
     """Build the real FastAPI app with test-only boundaries explicitly supplied."""
     from contextlib import contextmanager
 
-    monkeypatch.setenv("DB_MODE", "managed")
     monkeypatch.setenv("POSTGRES_HOST", "db")
     monkeypatch.setenv("APP_ENV", "test")
     from app.main import create_app
@@ -220,7 +219,6 @@ def make_stand(database, tmp_path, monkeypatch):
         settings = Settings(
             _env_file=None,
             app_env="test",
-            db_mode="external",
             postgres_host="127.0.0.1",
             postgres_port=port,
             postgres_user="cvfit",
