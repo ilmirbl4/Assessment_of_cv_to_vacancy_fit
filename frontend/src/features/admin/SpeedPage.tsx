@@ -11,7 +11,7 @@ import { formatDate, formatNumber } from '../../lib/format';
 import { ChartCard, axisTick, ChartLegend, shortDate, tooltipStyle } from './ChartCard';
 import { useSpeed } from './api';
 
-const NORM_MS = 1000;
+const NORM_MS = 10000;
 
 /** Сводные значения за период: средневзвешенные по числу подборов. */
 function summarize(days: SpeedDay[]) {
@@ -53,14 +53,20 @@ export function SpeedPage() {
         <LineChart data={data}>
           <CartesianGrid vertical={false} stroke="var(--color-chart-grid)" />
           <XAxis dataKey="label" tick={axisTick} tickLine={false} minTickGap={24} />
-          <YAxis tick={axisTick} tickLine={false} axisLine={false} domain={[0, 1200]} tickFormatter={formatNumber} />
+          <YAxis
+            tick={axisTick}
+            tickLine={false}
+            axisLine={false}
+            domain={[0, (dataMax: number) => Math.max(12000, Math.ceil(dataMax * 1.1))]}
+            tickFormatter={formatNumber}
+          />
           <Tooltip contentStyle={tooltipStyle} formatter={(v) => `${formatNumber(Number(v))} мс`} />
           <Legend verticalAlign="top" align="right" content={(props) => <ChartLegend payload={props.payload} />} />
           <ReferenceLine
             y={NORM_MS}
             stroke="var(--color-chart-threshold)"
             strokeDasharray="6 4"
-            label={{ value: 'Норматив ТЗ: 1 с', position: 'insideTopLeft', fill: 'var(--color-chart-threshold)', fontSize: 12 }}
+            label={{ value: 'Норматив ТЗ: 10 с', position: 'insideTopLeft', fill: 'var(--color-chart-threshold)', fontSize: 12 }}
           />
           <Line type="monotone" dataKey="avg_ms" name="Среднее время, мс" stroke="var(--color-chart-1)" strokeWidth={2} dot={false} isAnimationActive={false} />
           <Line type="monotone" dataKey="p95_ms" name="95-й перцентиль, мс" stroke="var(--color-chart-2)" strokeWidth={2} dot={false} isAnimationActive={false} />

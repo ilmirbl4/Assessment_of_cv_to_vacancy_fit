@@ -71,12 +71,15 @@ function IndicatorChart({ indicator: i, threshold }: { indicator: DriftIndicator
   if (i.psi === null) return <Card title={i.name}><p>{i.reason ?? 'Недостаточно данных'}</p><p>Эталон: {i.reference_size ?? 0}; текущая выборка: {i.current_size ?? 0}</p></Card>;
   const warn = i.psi > threshold;
   const rows = i.reference.map((r, idx) => ({ bin: r.bin, reference: r.share, current: i.current[idx]?.share ?? 0 }));
-  const rotateLabels = rows.some((r) => r.bin.length > 8);
+  const horizontal = rows.length > 12;
+  const rotateLabels = !horizontal && rows.some((r) => r.bin.length > 8);
+  const chartHeight = horizontal ? Math.max(280, rows.length * 24) : rotateLabels ? 280 : 200;
   return (
     <ChartCard
       title={i.name}
       unit={`${ENTITY_SHARE[i.entity]} · ${i.bins_label.toLowerCase()}`}
-      height={rotateLabels ? 280 : 200}
+      height={chartHeight}
+      className={horizontal ? 'col-span-2' : undefined}
       headerAction={
         <Badge tone={warn ? 'warning' : 'neutral'} className="shrink-0 tabular">
           {warn ? <AlertTriangle aria-hidden="true" size={14} strokeWidth={2} /> : null}
@@ -104,24 +107,43 @@ function IndicatorChart({ indicator: i, threshold }: { indicator: DriftIndicator
         </Table>
       }
     >
-      <BarChart data={rows} barGap={2} margin={rotateLabels ? { top: 8, right: 12, bottom: 8, left: 0 } : undefined}>
-        <CartesianGrid vertical={false} stroke="var(--color-chart-grid)" />
-        <XAxis
-          dataKey="bin"
-          tick={rotateLabels ? { ...axisTick, fontSize: 11 } : axisTick}
-          tickLine={false}
-          interval={0}
-          angle={rotateLabels ? -35 : 0}
-          textAnchor={rotateLabels ? 'end' : 'middle'}
-          height={rotateLabels ? 76 : 30}
-          tickFormatter={rotateLabels ? (v) => truncateBin(v) : undefined}
-        />
-        <YAxis tick={axisTick} tickLine={false} axisLine={false} tickFormatter={(v) => formatDecimal(Number(v))} />
-        <Tooltip contentStyle={tooltipStyle} formatter={(v) => formatDecimal(Number(v))} />
-        <Legend verticalAlign="top" align="right" content={(props) => <ChartLegend payload={props.payload} />} />
-        <Bar dataKey="reference" name="Эталон" fill="var(--color-chart-reference)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-        <Bar dataKey="current" name="Текущий период" fill="var(--color-chart-1)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-      </BarChart>
+      {horizontal ? (
+        <BarChart data={rows} layout="vertical" barGap={2} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+          <CartesianGrid horizontal={false} stroke="var(--color-chart-grid)" />
+          <XAxis type="number" tick={axisTick} tickLine={false} axisLine={false} tickFormatter={(v) => formatDecimal(Number(v))} />
+          <YAxis
+            type="category"
+            dataKey="bin"
+            width={220}
+            tick={{ ...axisTick, fontSize: 11 }}
+            tickLine={false}
+            interval={0}
+            tickFormatter={(v) => truncateBin(v, 30)}
+          />
+          <Tooltip contentStyle={tooltipStyle} formatter={(v) => formatDecimal(Number(v))} />
+          <Legend verticalAlign="top" align="right" content={(props) => <ChartLegend payload={props.payload} />} />
+          <Bar dataKey="reference" name="Эталон" fill="var(--color-chart-reference)" radius={[0, 4, 4, 0]} isAnimationActive={false} />
+          <Bar dataKey="current" name="Текущий период" fill="var(--color-chart-1)" radius={[0, 4, 4, 0]} isAnimationActive={false} />
+        </BarChart>
+      ) : (
+        <BarChart data={rows} barGap={2} margin={rotateLabels ? { top: 8, right: 12, bottom: 8, left: 0 } : undefined}>
+          <CartesianGrid vertical={false} stroke="var(--color-chart-grid)" />
+          <XAxis
+            dataKey="bin"
+            tick={rotateLabels ? { ...axisTick, fontSize: 11, textAnchor: 'end' } : axisTick}
+            tickLine={false}
+            interval={0}
+            angle={rotateLabels ? -35 : 0}
+            height={rotateLabels ? 76 : 30}
+            tickFormatter={rotateLabels ? (v) => truncateBin(v) : undefined}
+          />
+          <YAxis tick={axisTick} tickLine={false} axisLine={false} tickFormatter={(v) => formatDecimal(Number(v))} />
+          <Tooltip contentStyle={tooltipStyle} formatter={(v) => formatDecimal(Number(v))} />
+          <Legend verticalAlign="top" align="right" content={(props) => <ChartLegend payload={props.payload} />} />
+          <Bar dataKey="reference" name="Эталон" fill="var(--color-chart-reference)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+          <Bar dataKey="current" name="Текущий период" fill="var(--color-chart-1)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+        </BarChart>
+      )}
     </ChartCard>
   );
 }

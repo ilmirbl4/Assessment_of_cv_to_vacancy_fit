@@ -7,7 +7,8 @@ interface ChartCardProps {
   title: string;
   /** Подпись единиц измерения под заголовком. */
   unit?: string;
-  height?: 200 | 280;
+  height?: number;
+  className?: string;
   /** Элемент справа от заголовка (например, бейдж со значением PSI). */
   headerAction?: ReactNode;
   /** Таблица с данными графика: выводится под графиком в раскрывающемся блоке «Данные графика». */
@@ -19,9 +20,9 @@ interface ChartCardProps {
  * Карточка графика: заголовок h2, единицы измерения и адаптивный контейнер recharts.
  * `initialDimension` задаёт размер до первого измерения (нужно в тестовой среде без вёрстки).
  */
-export function ChartCard({ title, unit, height = 280, headerAction, table, children }: ChartCardProps) {
+export function ChartCard({ title, unit, height = 280, className, headerAction, table, children }: ChartCardProps) {
   return (
-    <Card title={title} headerAction={headerAction}>
+    <Card title={title} headerAction={headerAction} className={className}>
       {unit ? <p className="-mt-3 mb-3 text-sm text-text-muted">{unit}</p> : null}
       <div style={{ height }}>
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 800, height }}>
