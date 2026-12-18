@@ -61,16 +61,22 @@ export function PsiSection({ data }: { data: DriftDashboard }) {
   );
 }
 
+function truncateBin(value: unknown, maxLength = 18): string {
+  const text = String(value);
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
 /** Столбчатая диаграмма одного показателя с бейджем PSI и таблицей данных. */
 function IndicatorChart({ indicator: i, threshold }: { indicator: DriftIndicator; threshold: number }) {
   if (i.psi === null) return <Card title={i.name}><p>{i.reason ?? 'Недостаточно данных'}</p><p>Эталон: {i.reference_size ?? 0}; текущая выборка: {i.current_size ?? 0}</p></Card>;
   const warn = i.psi > threshold;
   const rows = i.reference.map((r, idx) => ({ bin: r.bin, reference: r.share, current: i.current[idx]?.share ?? 0 }));
+  const rotateLabels = rows.some((r) => r.bin.length > 8);
   return (
     <ChartCard
       title={i.name}
       unit={`${ENTITY_SHARE[i.entity]} · ${i.bins_label.toLowerCase()}`}
-      height={200}
+      height={rotateLabels ? 280 : 200}
       headerAction={
         <Badge tone={warn ? 'warning' : 'neutral'} className="shrink-0 tabular">
           {warn ? <AlertTriangle aria-hidden="true" size={14} strokeWidth={2} /> : null}
@@ -98,9 +104,18 @@ function IndicatorChart({ indicator: i, threshold }: { indicator: DriftIndicator
         </Table>
       }
     >
-      <BarChart data={rows} barGap={2}>
+      <BarChart data={rows} barGap={2} margin={rotateLabels ? { top: 8, right: 12, bottom: 8, left: 0 } : undefined}>
         <CartesianGrid vertical={false} stroke="var(--color-chart-grid)" />
-        <XAxis dataKey="bin" tick={axisTick} tickLine={false} interval={0} />
+        <XAxis
+          dataKey="bin"
+          tick={rotateLabels ? { ...axisTick, fontSize: 11 } : axisTick}
+          tickLine={false}
+          interval={0}
+          angle={rotateLabels ? -35 : 0}
+          textAnchor={rotateLabels ? 'end' : 'middle'}
+          height={rotateLabels ? 76 : 30}
+          tickFormatter={rotateLabels ? (v) => truncateBin(v) : undefined}
+        />
         <YAxis tick={axisTick} tickLine={false} axisLine={false} tickFormatter={(v) => formatDecimal(Number(v))} />
         <Tooltip contentStyle={tooltipStyle} formatter={(v) => formatDecimal(Number(v))} />
         <Legend verticalAlign="top" align="right" content={(props) => <ChartLegend payload={props.payload} />} />
